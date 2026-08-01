@@ -324,6 +324,8 @@ export const enLocale: LocalePlugin = {
     "i18n.zoomOut": "Zoom out",
     "i18n.zoomIn": "Zoom in",
     "i18n.fitToWidth": "Fit to width",
+    "i18n.fitToViewport": "Fit to viewport",
+    "i18n.resetZoom": "Reset to 100% (fit)",
     "models.discoveryFetching": "Importing models…",
     "models.discoveryFetch": "Import models…",
     "models.discoveryFilterPlaceholder": "Filter {count} models…",

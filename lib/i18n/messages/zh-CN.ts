@@ -324,6 +324,8 @@ export const zhCNLocale: LocalePlugin = {
     "i18n.zoomOut": "缩小",
     "i18n.zoomIn": "放大",
     "i18n.fitToWidth": "适应宽度",
+    "i18n.fitToViewport": "适应窗口",
+    "i18n.resetZoom": "重置为 100%（适应窗口）",
     "models.discoveryFetching": "正在导入模型…",
     "models.discoveryFetch": "导入模型…",
     "models.discoveryFilterPlaceholder": "筛选 {count} 个模型…",
