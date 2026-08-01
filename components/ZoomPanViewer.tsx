@@ -76,6 +76,12 @@ export function ZoomPanViewer({
   const [fitScale, setFitScale] = useState(1);
   const [transform, setTransform] = useState<Transform>({ scale: 1, tx: 0, ty: 0 });
   const [dragging, setDragging] = useState(false);
+  // Select mode: toolbar toggle that hands the mouse to the browser so SVG
+  // text can be selected and copied. Default (off) = drag to pan.
+  const [selectMode, setSelectMode] = useState(false);
+  // Timestamp of the last finished pan drag; suppresses the click that the
+  // browser fires after a drag so it cannot close the dialog.
+  const dragEndedAtRef = useRef(0);
 
   const fitScaleRef = useRef(fitScale);
   const transformRef = useRef(transform);
@@ -210,7 +216,9 @@ export function ZoomPanViewer({
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
-    // Ignore toolbar-originated events (shouldn't reach here) and allow double-click.
+    // In select mode, leave the gesture entirely to the browser so SVG text
+    // can be selected and copied (no capture, no tracking).
+    if (selectMode) return;
     dragRef.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
@@ -256,13 +264,24 @@ export function ZoomPanViewer({
     dragRef.current = null;
     setDragging(false);
 
-    // Pure click on empty viewport chrome closes; content clicks and drags do not.
-    if (!wasDrag && event.type === "pointerup" && event.target === event.currentTarget) {
-      onClose();
-    }
+    // The browser may still fire a click after a pan drag; swallow it so a
+    // drag can never close the dialog.
+    if (wasDrag) dragEndedAtRef.current = Date.now();
+  };
+
+  const onClick = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (Date.now() - dragEndedAtRef.current < 500) return;
+    // Click on empty viewport chrome closes, unless the user just selected
+    // text (a selection means this was a text-drag, not a plain click).
+    if (event.target !== event.currentTarget) return;
+    const selection = window.getSelection();
+    if (selection && !selection.isCollapsed) return;
+    onClose();
   };
 
   const onDoubleClick = (event: React.MouseEvent<HTMLDivElement>) => {
+    // In select mode, leave double-click word selection to the browser.
+    if (selectMode) return;
     event.preventDefault();
     const viewport = viewportRef.current;
     if (!viewport) return;
@@ -302,7 +321,28 @@ export function ZoomPanViewer({
       <div className="mermaid-zoom-layout">
         <div className="mermaid-zoom-toolbar">
           {title ? <span className="mermaid-zoom-title">{title}</span> : null}
+          {!selectMode && (
+            <span className="mermaid-zoom-hint">{t("i18n.zoomPanHint")}</span>
+          )}
           <div className="mermaid-zoom-actions">
+            <button
+              type="button"
+              className={[
+                "mermaid-zoom-icon-button",
+                "mermaid-zoom-select-button",
+                selectMode ? "is-active" : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+              onClick={() => setSelectMode((value) => !value)}
+              title={t("i18n.selectText")}
+              aria-label={t("i18n.selectText")}
+              aria-pressed={selectMode}
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                <path d="M4 6V4h16v2M4 18v2h16v-2M12 4v16" />
+              </svg>
+            </button>
             <div className="mermaid-zoom-stepper">
               <button
                 type="button"
@@ -365,12 +405,19 @@ export function ZoomPanViewer({
         </div>
         <div
           ref={viewportRef}
-          className={["mermaid-zoom-viewport", dragging ? "is-dragging" : ""].filter(Boolean).join(" ")}
+          className={[
+            "mermaid-zoom-viewport",
+            selectMode ? "is-selecting" : "",
+            dragging ? "is-dragging" : "",
+          ]
+            .filter(Boolean)
+            .join(" ")}
           onWheel={onWheel}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={endPointer}
           onPointerCancel={endPointer}
+          onClick={onClick}
           onDoubleClick={onDoubleClick}
         >
           <div
@@ -381,7 +428,10 @@ export function ZoomPanViewer({
               // Canvas chrome (padding/border) stays fixed; only content scales.
               width: contentWidth * transform.scale + CANVAS_CHROME,
               height: contentHeight * transform.scale + CANVAS_CHROME,
-              transform: `translate(${transform.tx}px, ${transform.ty}px)`,
+              // left/top instead of transform: a composited transform layer can
+              // break Chromium's native SVG text selection in select mode.
+              left: transform.tx,
+              top: transform.ty,
             }}
           >
             <div className="mermaid-zoom-canvas">{children}</div>
