@@ -376,9 +376,12 @@ export function ZoomPanViewer({
           <div
             className="mermaid-zoom-world"
             style={{
-              width: worldWidth,
-              height: worldHeight,
-              transform: `translate(${transform.tx}px, ${transform.ty}px) scale(${transform.scale})`,
+              // Re-render at scale: fold the zoom factor into the layout size instead
+              // of GPU-scaling a rasterized layer, so vector content stays crisp.
+              // Canvas chrome (padding/border) stays fixed; only content scales.
+              width: contentWidth * transform.scale + CANVAS_CHROME,
+              height: contentHeight * transform.scale + CANVAS_CHROME,
+              transform: `translate(${transform.tx}px, ${transform.ty}px)`,
             }}
           >
             <div className="mermaid-zoom-canvas">{children}</div>
@@ -433,13 +436,13 @@ export function prepareSvgForZoomPan(svg: string): {
     height = 600;
   }
 
-  // Resolution-independent: lock to logical size, drop stretch constraints.
-  el.setAttribute("width", String(width));
-  el.setAttribute("height", String(height));
+  // Resolution-independent: drop the fixed pixel size and stretch constraints.
+  // The viewer re-renders the SVG at scale via CSS width/height, so the browser
+  // vector-draws it at the final resolution (crisp at any zoom level).
+  el.removeAttribute("width");
+  el.removeAttribute("height");
   el.style.maxWidth = "none";
-  el.style.width = `${width}px`;
-  el.style.height = `${height}px`;
-  // Ensure viewBox exists so scale stays crisp.
+  // Ensure viewBox exists so height:auto keeps the aspect ratio.
   if (!el.getAttribute("viewBox")) {
     el.setAttribute("viewBox", `0 0 ${width} ${height}`);
   }

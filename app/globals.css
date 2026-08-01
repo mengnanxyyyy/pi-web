@@ -604,7 +604,9 @@ button.mermaid-zoom-value:focus-visible {
 }
 .mermaid-zoom-canvas svg {
   display: block;
-  /* Keep logical size; outer transform handles zoom crisply. */
+  width: 100%;
+  height: auto;
+  /* viewBox keeps the aspect ratio; re-render at scale keeps vectors crisp. */
   max-width: none !important;
 }
 
