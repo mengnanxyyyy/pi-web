@@ -21,31 +21,12 @@ const { parseLaunchOptions } = require("./pi-web-options");
 const pkgDir = path.join(__dirname, "..");
 const nextDir = path.join(pkgDir, ".next");
 
-// Resolve next's CLI entry directly to avoid relying on .bin symlinks (which
-// may not exist when installed via npx).
-let nextBin;
-try {
-  nextBin = require.resolve("next/dist/bin/next", { paths: [pkgDir] });
-} catch {
-  // Fallback: locate next package root and derive the bin path manually.
-  try {
-    const nextPkg = require.resolve("next/package.json", { paths: [pkgDir] });
-    nextBin = path.join(path.dirname(nextPkg), "dist", "bin", "next");
-  } catch {
-    nextBin = path.join(pkgDir, "node_modules", "next", "dist", "bin", "next");
-  }
-}
-
 const { port, hostname, openBrowser } = parseLaunchOptions();
 const loopbackHostnames = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 const passwordEnabled = Boolean(process.env.PI_WEB_PASSWORD);
 
-if (!fs.existsSync(nextDir)) {
-  console.error("Build artifacts not found. Please report this issue.");
-  process.exit(1);
-}
-
-if (!loopbackHostnames.has(hostname)) {
+function warnNonLoopback() {
+  if (loopbackHostnames.has(hostname)) return;
   if (passwordEnabled) {
     console.warn(
       `Warning: pi-web is listening on ${hostname} with Basic Auth over HTTP. Use HTTPS or a trusted VPN to protect the password in transit.`,
@@ -57,40 +38,50 @@ if (!loopbackHostnames.has(hostname)) {
   }
 }
 
-const nextArgs = ["start", "-p", port];
-nextArgs.push("-H", hostname);
+function openBrowserWhenReady(child, url) {
+  let browserOpened = false;
+  child.stdout.on("data", (chunk) => {
+    const text = chunk.toString();
+    process.stdout.write(text);
+    if (!openBrowser || browserOpened) return;
+    // next start logs "✓ Ready"; the standalone server logs "- Local: ..."
+    if (text.includes("Ready") || text.includes("Local:")) {
+      browserOpened = true;
+      const isWindows = process.platform === "win32";
+      const isMac = process.platform === "darwin";
+      const openCmd = isWindows ? "start" : isMac ? "open" : "xdg-open";
+      const opener = spawn(openCmd, [url], {
+        shell: isWindows,
+        stdio: "ignore",
+        detached: true,
+      });
 
-// Always run next's JS entry with node directly — avoids .bin symlink issues
-// and path-with-spaces problems on Windows when shell: true is used.
-const child = spawn(process.execPath, [nextBin, ...nextArgs], {
-  cwd: pkgDir,
+      opener.on("error", (error) => {
+        console.warn(`Could not open browser automatically: ${error.message}`);
+      });
+
+      opener.unref();
+    }
+  });
+}
+
+// Production packages ship as a self-contained standalone artifact:
+// .next/standalone/server.js runs directly with node — no next CLI, no
+// dependency install at runtime. Reads PORT / HOSTNAME from the environment.
+const standaloneServer = path.join(nextDir, "standalone", "server.js");
+if (!fs.existsSync(standaloneServer)) {
+  console.error(
+    "Build artifacts not found. Run `npm run build` in the source tree (next.config.ts must have output: \"standalone\").",
+  );
+  process.exit(1);
+}
+
+warnNonLoopback();
+const child = spawn(process.execPath, [standaloneServer], {
+  cwd: path.join(nextDir, "standalone"),
   stdio: ["inherit", "pipe", "inherit"],
-  env: { ...process.env, PI_WEB_HOSTNAME: hostname },
+  env: { ...process.env, PORT: port, HOSTNAME: hostname, PI_WEB_HOSTNAME: hostname },
 });
-
-let browserOpened = false;
-const url = `http://${hostname}:${port}`;
-
-child.stdout.on("data", (chunk) => {
-  const text = chunk.toString();
-  process.stdout.write(text);
-  if (openBrowser && !browserOpened && text.includes("Ready")) {
-    browserOpened = true;
-    const isWindows = process.platform === "win32";
-    const isMac = process.platform === "darwin";
-    const openCmd = isWindows ? "start" : isMac ? "open" : "xdg-open";
-    const opener = spawn(openCmd, [url], {
-      shell: isWindows,
-      stdio: "ignore",
-      detached: true,
-    });
-
-    opener.on("error", (error) => {
-      console.warn(`Could not open browser automatically: ${error.message}`);
-    });
-
-    opener.unref();
-  }
-});
-
+openBrowserWhenReady(child, `http://${hostname}:${port}`);
 child.on("exit", (code) => process.exit(code ?? 0));
+process.stdin.resume(); // keep alive until the child exits

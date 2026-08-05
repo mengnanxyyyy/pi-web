@@ -43,13 +43,19 @@ npm run build
 
 产出预编译 `.next/`（已 gitignore，不污染仓库）。
 
+**生产高效构建（standalone）**：`next.config.ts` 已开启 `output: "standalone"`，构建时自动 trace 依赖，产出**自包含**的 `.next/standalone/`：裁剪后的 `node_modules`（约 111M，全量 638M）+ `server.js`，一条 `node server.js` 即可运行，无需安装任何依赖、启动快（~0.5s 就绪，热请求 1-2ms）。
+
 ## 4. 本地打包
 
 ```bash
 npm run pack
 ```
 
-等价于 `mkdir -p dist && npm pack --pack-destination dist`，产物输出到 `dist/` 目录：`dist/pi-web-xyy-<version>.tgz`（如 `dist/pi-web-xyy-0.8.6-0.1.tgz`）。tarball 内含预编译 `.next` 与启动器 `bin/pi-web.js`，安装后无需再构建。`dist/` 已被 gitignore，不提交。
+等价于 `node scripts/prepare-standalone.mjs && mkdir -p dist && npm pack --pack-destination dist`。`prepare-standalone.mjs` 会把 `.next/static` 与 `public/` 拷入 standalone 产物。
+
+产物输出到 `dist/` 目录：`dist/pi-web-xyy-<version>.tgz`（如 `dist/pi-web-xyy-0.8.6-0.1.tgz`）。tarball 内含预编译 standalone（含裁剪 node_modules）与启动器 `bin/pi-web.js`，安装后无需再构建。`dist/` 已被 gitignore，不提交。
+
+> **依赖声明**：运行时依赖声明在 `devDependencies`（开发用 `npm i` 全量安装，`install:dev` 脚本）。全局安装时 npm 不装 dev 依赖，运行时完全由 standalone 自带裁剪 node_modules 提供。因此**发布包体积 ≈ 142M**（若依赖声明在 `dependencies`，全局安装会额外再装一遍全量依赖，膨胀到 ~670M）。
 
 ## 5. 本机全局安装
 
