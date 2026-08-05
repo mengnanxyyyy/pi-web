@@ -23,6 +23,12 @@ import { useResizablePanel } from "@/hooks/useResizablePanel";
 import { copyText } from "@/lib/clipboard";
 import { getFileName } from "@/lib/file-paths";
 import { buildAtMentionText, buildFileAtMentionsText, buildFileLineMentionText } from "@/lib/file-fuzzy";
+
+/** Short tail of a path for compact display: "…/fix-create-worktree" */
+function tailPath(p: string, segments = 2): string {
+  const parts = p.split("/").filter(Boolean);
+  return parts.length > segments ? "…/" + parts.slice(-segments).join("/") : p;
+}
 import { getInitialNavigation } from "@/lib/initial-navigation";
 import {
   getDefaultRightPanelWidth,
@@ -675,6 +681,15 @@ export function AppShell() {
   // Show chat area if a session is selected, or if we have a cwd to start a new session in
   const effectiveNewSessionCwd = newSessionCwd ?? (selectedSession === null && activeCwd ? activeCwd : null);
   const showChat = selectedSession !== null || effectiveNewSessionCwd !== null;
+  // The chat session lives in a different worktree than the sidebar/file explorer
+  // currently points at (same repo, different checkout). Warn so the user does not
+  // keep sending messages thinking they are on the branch shown in the explorer.
+  const worktreeMismatch = selectedSession !== null
+    && !!selectedSession.cwd
+    && activeCwd !== null
+    && selectedSession.cwd !== activeCwd
+    && !!selectedSession.projectRoot
+    && activeProjectRootRef.current === selectedSession.projectRoot;
   const projectTrustCwd = selectedSession?.cwd ?? effectiveNewSessionCwd;
   // While restoring initial session from URL, don't show the placeholder
   const showPlaceholder = initialSessionRestored && !showChat;
@@ -1603,23 +1618,85 @@ export function AppShell() {
         {/* Chat content */}
         <div style={{ flex: 1, overflow: "hidden", position: "relative" }}>
           {showChat ? (
-            <ChatWindow
-              key={sessionKey}
-              session={selectedSession}
-              newSessionCwd={effectiveNewSessionCwd}
-              onAgentEnd={handleAgentEnd}
-              onSessionCreated={handleSessionCreated}
-              onSessionForked={handleSessionForked}
-              modelsRefreshKey={modelsRefreshKey}
-              chatInputRef={chatInputRef}
-              onBranchDataChange={handleBranchDataChange}
-              onSystemPromptChange={handleSystemPromptChange}
-              onSessionStatsChange={handleSessionStatsChange}
-              onSessionStatsPanelOpen={openSessionStatsPanel}
-              onContextUsageChange={handleContextUsageChange}
-              onOpenFile={handleOpenLinkedFile}
-              onOpenHtmlPreview={handleOpenHtmlPreview}
-            />
+            <div style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0 }}>
+              {worktreeMismatch && selectedSession && activeCwd && (
+                <div
+                  role="note"
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 8,
+                    padding: "6px 12px",
+                    borderBottom: "1px solid var(--border)",
+                    background: "color-mix(in srgb, #d97706 9%, var(--bg-panel))",
+                    flexShrink: 0,
+                  }}
+                >
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#d97706" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }} aria-hidden="true">
+                    <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z" />
+                    <line x1="12" y1="9" x2="12" y2="13" />
+                    <line x1="12" y1="17" x2="12.01" y2="17" />
+                  </svg>
+                  <div
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      fontSize: 11.5,
+                      color: "var(--text-muted)",
+                      lineHeight: 1.4,
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                    }}
+                    title={`${selectedSession.cwd} → ${activeCwd}`}
+                  >
+                    {translate("workspace.sessionInOtherWorktree", {
+                      sessionPath: tailPath(selectedSession.cwd),
+                      browserPath: tailPath(activeCwd),
+                    })}
+                  </div>
+                  <button
+                    onClick={() => handleSelectSession(selectedSession)}
+                    style={{
+                      flexShrink: 0,
+                      height: 24,
+                      padding: "0 10px",
+                      border: "1px solid rgba(217,119,6,0.4)",
+                      borderRadius: 6,
+                      background: "rgba(217,119,6,0.12)",
+                      color: "#d97706",
+                      cursor: "pointer",
+                      fontSize: 11,
+                      fontWeight: 600,
+                      whiteSpace: "nowrap",
+                    }}
+                    onMouseEnter={(e) => { e.currentTarget.style.background = "rgba(217,119,6,0.2)"; }}
+                    onMouseLeave={(e) => { e.currentTarget.style.background = "rgba(217,119,6,0.12)"; }}
+                  >
+                    {translate("workspace.jumpToSession")}
+                  </button>
+                </div>
+              )}
+              <div style={{ flex: 1, minHeight: 0, position: "relative" }}>
+                <ChatWindow
+                  key={sessionKey}
+                  session={selectedSession}
+                  newSessionCwd={effectiveNewSessionCwd}
+                  onAgentEnd={handleAgentEnd}
+                  onSessionCreated={handleSessionCreated}
+                  onSessionForked={handleSessionForked}
+                  modelsRefreshKey={modelsRefreshKey}
+                  chatInputRef={chatInputRef}
+                  onBranchDataChange={handleBranchDataChange}
+                  onSystemPromptChange={handleSystemPromptChange}
+                  onSessionStatsChange={handleSessionStatsChange}
+                  onSessionStatsPanelOpen={openSessionStatsPanel}
+                  onContextUsageChange={handleContextUsageChange}
+                  onOpenFile={handleOpenLinkedFile}
+                  onOpenHtmlPreview={handleOpenHtmlPreview}
+                />
+              </div>
+            </div>
           ) : initialCwdStatus === "validating" ? (
             <div
               role="status"

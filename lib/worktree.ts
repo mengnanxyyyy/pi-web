@@ -129,6 +129,12 @@ async function getRepoRoot(cwd: string): Promise<string> {
   return dirname(commonDir);
 }
 
+/** All local branch names (refs/heads) of the repo containing cwd */
+export async function listBranches(cwd: string): Promise<string[]> {
+  const out = await git(cwd, ["for-each-ref", "--format=%(refname:short)", "refs/heads"]);
+  return out ? out.split("\n").filter(Boolean) : [];
+}
+
 export async function listWorktrees(cwd: string): Promise<WorktreeInfo[]> {
   const out = await git(cwd, ["worktree", "list", "--porcelain"]);
   const worktrees: WorktreeInfo[] = [];

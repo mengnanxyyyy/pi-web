@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useState, useCallback, useRef, type CSSProperties, type ReactNode } from "react";
 import type { SessionInfo } from "@/lib/types";
 import { useI18n } from "@/hooks/useI18n";
+import { PathLabel } from "./PathLabel";
 import { DirectoryPicker } from "./DirectoryPicker";
 import { FileExplorer, type FileExplorerHandle } from "./FileExplorer";
 
@@ -106,6 +107,9 @@ interface WorktreeState {
    *  because subdir sessions keep their own project identity */
   isTopLevel: boolean;
   worktrees: WorktreeEntry[];
+  /** All local branch names (refs/heads) of the project — used to warn when
+   *  the requested branch already exists (reuse vs. create semantics) */
+  branches: string[];
 }
 
 const UNREAD_SESSIONS_STORAGE_KEY = "pi-web:unread-session-ids";
@@ -170,33 +174,6 @@ function getRecentProjects(sessions: SessionInfo[]): string[] {
 /** Substitute the home dir prefix with ~ (no path truncation — see PathLabel) */
 function displayCwd(cwd: string, homeDir?: string): string {
   return (homeDir && cwd.startsWith(homeDir)) ? "~" + cwd.slice(homeDir.length) : cwd;
-}
-
-/**
- * Path label that ellipsizes on the LEFT, keeping the (most relevant) trailing
- * segments visible: "…orkspace/pi-web". Shows as much of the path as fits
- * instead of a fixed number of segments. The rtl container moves the ellipsis
- * to the left edge; the inner plaintext bidi isolation keeps the path itself
- * rendered strictly left-to-right (no punctuation reordering).
- */
-function PathLabel({ text, style }: { text: string; style?: CSSProperties }) {
-  return (
-    <span
-      style={{
-        overflow: "hidden",
-        textOverflow: "ellipsis",
-        whiteSpace: "nowrap",
-        display: "block",
-        minWidth: 0,
-        lineHeight: 1.35,
-        direction: "rtl",
-        textAlign: "left",
-        ...style,
-      }}
-    >
-      <span style={{ unicodeBidi: "plaintext" }}>{text}</span>
-    </span>
-  );
 }
 
 const DROPDOWN_ANIMATION_MS = 140;
@@ -616,7 +593,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     setWorktreeLoadingCwd(selectedCwd);
     fetch(`/api/worktrees?cwd=${encodeURIComponent(selectedCwd)}`)
       .then((r) => r.json())
-      .then((d: { projectRoot?: string; isGit?: boolean; isTopLevel?: boolean; worktrees?: WorktreeEntry[]; error?: string }) => {
+      .then((d: { projectRoot?: string; isGit?: boolean; isTopLevel?: boolean; worktrees?: WorktreeEntry[]; branches?: string[]; error?: string }) => {
         if (cancelled) return;
         setWorktreeLoadingCwd(null);
         if (d.error || !d.projectRoot) {
@@ -629,6 +606,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
           isGit: d.isGit ?? false,
           isTopLevel: d.isTopLevel ?? false,
           worktrees: d.worktrees ?? [],
+          branches: d.branches ?? [],
         });
       })
       .catch(() => {
@@ -1419,6 +1397,26 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
                           boxSizing: "border-box",
                         }}
                       />
+                      {(() => {
+                        const name = wtNewBranch.trim();
+                        if (!name || !worktreeState) return null;
+                        const checkedOut = worktreeState.worktrees.find((w) => w.branch === name);
+                        if (checkedOut) {
+                          return (
+                            <div style={{ marginTop: 5, fontSize: 10.5, lineHeight: 1.4, color: "#d97706", overflowWrap: "anywhere" }}>
+                              {t("sidebar.branchCheckedOut", { path: checkedOut.path })}
+                            </div>
+                          );
+                        }
+                        if (worktreeState.branches.includes(name)) {
+                          return (
+                            <div style={{ marginTop: 5, fontSize: 10.5, lineHeight: 1.4, color: "#d97706", overflowWrap: "anywhere" }}>
+                              {t("sidebar.branchExists")}
+                            </div>
+                          );
+                        }
+                        return null;
+                      })()}
                       <div style={{ display: "flex", gap: 5, marginTop: 5 }}>
                         <button
                           onClick={() => void handleCreateWorktree()}
