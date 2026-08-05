@@ -1,21 +1,13 @@
 {
-  "name": "@agegr/pi-web",
-  "version": "0.8.6",
-  "description": "Web UI for the pi coding agent",
-  "homepage": "https://github.com/agegr/pi-web#readme",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/agegr/pi-web.git"
-  },
-  "bugs": {
-    "url": "https://github.com/agegr/pi-web/issues"
-  },
+  "name": "pi-web-xyy",
+  "version": "0.8.6-0.1",
+  "description": "Web UI for the pi coding agent (xyy custom build)",
   "license": "MIT",
   "engines": {
     "node": ">=22.19.0"
   },
   "bin": {
-    "pi-web": "bin/pi-web.js"
+    "pi-web-xyy": "bin/pi-web.js"
   },
   "files": [
     "bin",
@@ -31,6 +23,7 @@
     "dev": "next dev -H 127.0.0.1 -p 30141",
     "dev:lan": "next dev -H 0.0.0.0 -p 30141",
     "build": "next build --webpack",
+    "pack": "mkdir -p dist && npm pack --pack-destination dist",
     "start": "next start -H 127.0.0.1 -p 30141",
     "start:lan": "next start -H 0.0.0.0 -p 30141",
     "lint": "eslint .",

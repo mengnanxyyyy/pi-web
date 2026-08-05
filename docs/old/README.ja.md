@@ -15,14 +15,14 @@ Pi Web には Node.js 22.19.0 以降が必要です。現在のバージョン�
 **インストールせずに実行：**
 
 ```bash
-npx @agegr/pi-web@latest
+npx pi-web-xyy@latest
 ```
 
 **またはグローバルにインストール：**
 
 ```bash
-npm install -g @agegr/pi-web
-pi-web
+npm install -g pi-web-xyy
+pi-web-xyy
 ```
 
 続いて [http://127.0.0.1:30141](http://127.0.0.1:30141) を開きます。サーバーの準備が整うと、CLI はブラウザを自動的に開こうとします。Pi Web はデフォルトで `127.0.0.1` のみをリッスンします。
@@ -57,7 +57,7 @@ macOS または Linux：
 HTTP_PROXY=http://127.0.0.1:7890 \
 HTTPS_PROXY=http://127.0.0.1:7890 \
 NO_PROXY=localhost,127.0.0.1 \
-npx @agegr/pi-web@latest
+npx pi-web-xyy@latest
 ```
 
 Windows PowerShell：
@@ -66,7 +66,7 @@ Windows PowerShell：
 $env:HTTP_PROXY = "http://127.0.0.1:7890"
 $env:HTTPS_PROXY = "http://127.0.0.1:7890"
 $env:NO_PROXY = "localhost,127.0.0.1"
-npx @agegr/pi-web@latest
+npx pi-web-xyy@latest
 ```
 
 ## 機能

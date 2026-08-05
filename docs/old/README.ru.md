@@ -15,14 +15,14 @@
 **Запуск без установки:**
 
 ```bash
-npx @agegr/pi-web@latest
+npx pi-web-xyy@latest
 ```
 
 **Или глобальная установка:**
 
 ```bash
-npm install -g @agegr/pi-web
-pi-web
+npm install -g pi-web-xyy
+pi-web-xyy
 ```
 
 Затем откройте [http://127.0.0.1:30141](http://127.0.0.1:30141). После запуска сервера CLI попытается автоматически открыть браузер. По умолчанию Pi Web прослушивает только `127.0.0.1`.
@@ -57,7 +57,7 @@ API-запросы принимаются для loopback-имён, IP-адре�
 HTTP_PROXY=http://127.0.0.1:7890 \
 HTTPS_PROXY=http://127.0.0.1:7890 \
 NO_PROXY=localhost,127.0.0.1 \
-npx @agegr/pi-web@latest
+npx pi-web-xyy@latest
 ```
 
 В Windows PowerShell:
@@ -66,7 +66,7 @@ npx @agegr/pi-web@latest
 $env:HTTP_PROXY = "http://127.0.0.1:7890"
 $env:HTTPS_PROXY = "http://127.0.0.1:7890"
 $env:NO_PROXY = "localhost,127.0.0.1"
-npx @agegr/pi-web@latest
+npx pi-web-xyy@latest
 ```
 
 ## Возможности
