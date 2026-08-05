@@ -10,9 +10,6 @@ try {
 } catch { /* package not found, use default */ }
 
 const nextConfig: NextConfig = {
-  // 生产构建输出自包含 standalone 产物(.next/standalone),
-  // 内含裁剪后的 node_modules 与 server.js,一条命令启动,无需安装依赖
-  output: "standalone",
   serverExternalPackages: [
     "undici",
     "@earendil-works/pi-coding-agent",
