@@ -1602,7 +1602,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
               <ToolbarIconButton
                 onClick={() => fileExplorerRef.current?.openUploadPicker()}
                 disabled={explorerUploadBusy}
-                title={t("sidebar.uploadFilesTitle")}
+                title={t("sidebar.uploadFilesTitle", { path: selectedCwd ?? selectedCwdProp ?? "" })}
                 color="var(--text-dim)"
               >
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -1648,6 +1648,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
                 onAtMention={onAtMention}
                 onAtMentions={onAtMentions}
                 onUploadBusyChange={setExplorerUploadBusy}
+                onUploaded={() => setChangesCollapsed(true)}
                 changesCollapsed={changesCollapsed}
                 onChangesCountChange={setChangesCount}
               />

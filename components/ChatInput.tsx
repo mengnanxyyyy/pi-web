@@ -340,6 +340,12 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const [attachedImages, setAttachedImages] = useState<AttachedImage[]>(() => (
     draftKey ? draftImagesToAttachedImages(getDraft(draftKey)?.images) : []
   ));
+  const [imageNotice, setImageNotice] = useState<string | null>(null);
+  const imageNoticeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (imageNoticeTimerRef.current !== null) window.clearTimeout(imageNoticeTimerRef.current);
+  }, []);
   const trimmedValue = value.trimStart();
   const bashMode = attachedImages.length === 0 && trimmedValue.startsWith("!");
   const bashExcluded = bashMode && trimmedValue.startsWith("!!");
@@ -445,18 +451,40 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
 
   const processImageFiles = useCallback(async (files: File[]) => {
     if (isStreaming) return;
+
+    // Count what gets dropped and why, so the user is never silently ignored.
+    const imageFiles = files.filter((f) => f.type.startsWith("image/"));
+    const nonImageCount = files.length - imageFiles.length;
+    const withinLimit = imageFiles.filter((f) => f.size <= MAX_ATTACHED_IMAGE_BYTES);
+    const oversizeCount = imageFiles.length - withinLimit.length;
     const remaining = Math.max(
       0,
       MAX_ATTACHED_IMAGES - attachedImagesRef.current.length - pendingImageCountRef.current,
     );
-    const imageFiles = files
-      .filter((f) => f.type.startsWith("image/") && f.size <= MAX_ATTACHED_IMAGE_BYTES)
-      .slice(0, remaining);
-    if (!imageFiles.length) return;
-    pendingImageCountRef.current += imageFiles.length;
+    const accepted = withinLimit.slice(0, remaining);
+    const overflowCount = withinLimit.length - accepted.length;
+
+    if (nonImageCount > 0 || oversizeCount > 0 || overflowCount > 0) {
+      const reasons: string[] = [];
+      if (nonImageCount > 0) {
+        reasons.push(t("chat.ignoredNonImages", { count: nonImageCount, countSuffix: nonImageCount === 1 ? "" : "s" }));
+      }
+      if (oversizeCount > 0) {
+        reasons.push(t("chat.ignoredOversizedImages", { count: oversizeCount, countSuffix: oversizeCount === 1 ? "" : "s" }));
+      }
+      if (overflowCount > 0) {
+        reasons.push(t("chat.ignoredExtraImages", { count: overflowCount, countSuffix: overflowCount === 1 ? "" : "s", max: MAX_ATTACHED_IMAGES }));
+      }
+      setImageNotice(reasons.join(" · "));
+      if (imageNoticeTimerRef.current !== null) window.clearTimeout(imageNoticeTimerRef.current);
+      imageNoticeTimerRef.current = window.setTimeout(() => setImageNotice(null), 5000);
+    }
+    if (!accepted.length) return;
+
+    pendingImageCountRef.current += accepted.length;
     try {
       const newImages = await Promise.all(
-        imageFiles.map(
+        accepted.map(
           (file) =>
             new Promise<AttachedImage>((resolve, reject) => {
               const reader = new FileReader();
@@ -472,14 +500,14 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         )
       );
       setAttachedImages((prev) => {
-        const accepted = newImages.slice(0, Math.max(0, MAX_ATTACHED_IMAGES - prev.length));
-        newImages.slice(accepted.length).forEach(revokeImagePreview);
-        return [...prev, ...accepted];
+        const acceptedNow = newImages.slice(0, Math.max(0, MAX_ATTACHED_IMAGES - prev.length));
+        newImages.slice(acceptedNow.length).forEach(revokeImagePreview);
+        return [...prev, ...acceptedNow];
       });
     } finally {
-      pendingImageCountRef.current -= imageFiles.length;
+      pendingImageCountRef.current -= accepted.length;
     }
-  }, [isStreaming]);
+  }, [isStreaming, t]);
 
   const removeImage = useCallback((index: number) => {
     setAttachedImages((prev) => {
@@ -1257,6 +1285,26 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
             }}
           >
             {compactError}
+          </div>
+        )}
+        {/* Image attachment feedback: dropped files are never silent */}
+        {imageNotice && (
+          <div
+            role="status"
+            aria-live="polite"
+            style={{
+              marginBottom: 6,
+              padding: "4px 8px",
+              fontSize: 11,
+              lineHeight: 1.4,
+              color: "#d6a84b",
+              background: "color-mix(in srgb, #d6a84b 9%, var(--bg-panel))",
+              border: "1px solid color-mix(in srgb, #d6a84b 35%, var(--border))",
+              borderRadius: 6,
+              overflowWrap: "anywhere",
+            }}
+          >
+            {imageNotice}
           </div>
         )}
         {/* Image previews */}

@@ -17,6 +17,8 @@ import {
   getDocumentMime,
   getFileExt,
   getImageMime,
+  isBinaryBuffer,
+  isBinaryExtension,
 } from "@/lib/file-types";
 import { resolveDirentIsDirectory } from "@/lib/file-dirent";
 import { isFilePathReferencedBySession } from "@/lib/session-file-references";
@@ -26,6 +28,7 @@ import {
   parseUploadConflictStrategy,
   validateUploadFileNames,
 } from "@/lib/file-upload";
+import { MAX_UPLOAD_FILE_BYTES, MAX_UPLOAD_TOTAL_BYTES } from "@/lib/upload-limits";
 import { parseFormDataWithinLimit, RequestBodyTooLargeError } from "@/lib/bounded-form-data";
 
 const IGNORED_NAMES = new Set([
@@ -39,10 +42,10 @@ const IGNORED_SUFFIXES = [".pyc"];
 const FILE_REQUEST_TYPES = ["list", "read", "download", "meta", "preview", "watch"] as const;
 type FileRequestType = typeof FILE_REQUEST_TYPES[number];
 const FILE_REQUEST_TYPE_SET = new Set<string>(FILE_REQUEST_TYPES);
-const MAX_UPLOAD_FILE_BYTES = 25 * 1024 * 1024;
-const MAX_UPLOAD_TOTAL_BYTES = 100 * 1024 * 1024;
 // Multipart boundaries and headers are not file bytes, but must be bounded too.
 const MAX_UPLOAD_REQUEST_BYTES = MAX_UPLOAD_TOTAL_BYTES + 1024 * 1024;
+// Head of each file read to sniff for binary content before text preview.
+const BINARY_SNIFF_BYTES = 8192;
 
 const EXT_TO_LANGUAGE: Record<string, string> = {
   ts: "typescript", tsx: "typescript", js: "javascript", jsx: "javascript",
@@ -122,6 +125,32 @@ function parseUploadFileNames(value: unknown): string[] | null {
   return value;
 }
 
+function parseUploadFileSizes(value: unknown): number[] | null {
+  if (!Array.isArray(value) || !value.every((item) => typeof item === "number" && Number.isFinite(item) && item >= 0)) {
+    return null;
+  }
+  return value;
+}
+
+/**
+ * True when a file is almost certainly not human-readable text. Extension
+ * hits are authoritative; otherwise NUL bytes in the head are a strong signal
+ * (UTF-8/ASCII text and most code formats never contain them).
+ */
+function isLikelyBinaryFile(filePath: string, fileSize: number): boolean {
+  if (isBinaryExtension(getFileExt(filePath))) return true;
+  if (fileSize === 0) return false;
+  const length = Math.min(fileSize, BINARY_SNIFF_BYTES);
+  const fd = fs.openSync(filePath, "r");
+  try {
+    const buffer = Buffer.alloc(length);
+    fs.readSync(fd, buffer, 0, length, 0);
+    return isBinaryBuffer(buffer);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ path: string[] }> }
@@ -138,7 +167,7 @@ export async function POST(
     const type = request.nextUrl.searchParams.get("type") ?? "upload";
 
     if (type === "upload-check") {
-      const body = await request.json().catch(() => null) as { fileNames?: unknown } | null;
+      const body = await request.json().catch(() => null) as { fileNames?: unknown; sizes?: unknown } | null;
       const fileNames = parseUploadFileNames(body?.fileNames);
       if (!fileNames) {
         return NextResponse.json({ error: "fileNames must be an array of strings" }, { status: 400 });
@@ -146,6 +175,23 @@ export async function POST(
       const validationError = validateUploadFileNames(fileNames);
       if (validationError) {
         return NextResponse.json({ error: validationError }, { status: 400 });
+      }
+      // Client-supplied sizes let the check fail fast, before any bytes move.
+      const sizes = parseUploadFileSizes(body?.sizes);
+      if (sizes !== null && sizes.length !== fileNames.length) {
+        return NextResponse.json({ error: "sizes must match fileNames" }, { status: 400 });
+      }
+      if (sizes) {
+        const overLimitIndex = sizes.findIndex((size) => size > MAX_UPLOAD_FILE_BYTES);
+        if (overLimitIndex >= 0) {
+          return NextResponse.json(
+            { error: `"${fileNames[overLimitIndex]}" exceeds the 25MB per-file upload limit` },
+            { status: 400 },
+          );
+        }
+        if (sizes.reduce((total, size) => total + size, 0) > MAX_UPLOAD_TOTAL_BYTES) {
+          return NextResponse.json({ error: "Uploads must total 100MB or less" }, { status: 400 });
+        }
       }
       return NextResponse.json(inspectUploadTargets(directory, fileNames));
     }
@@ -198,11 +244,14 @@ export async function POST(
 
     for (const file of files) {
       const destination = path.join(directory, file.name);
-      if (conflictSet.has(file.name) && strategy === "skip") {
+      const isConflict = conflictSet.has(file.name);
+      const isNonReplaceable = isConflict && nonReplaceableSet.has(file.name);
+
+      if (isConflict && strategy === "skip") {
         skipped.push(file.name);
         continue;
       }
-      if (conflictSet.has(file.name) && nonReplaceableSet.has(file.name)) {
+      if (isNonReplaceable) {
         errors.push({ name: file.name, error: "Cannot replace a directory or symbolic link" });
         continue;
       }
@@ -215,15 +264,40 @@ export async function POST(
         continue;
       }
 
-      if (conflictSet.has(file.name)) {
+      if (isConflict) {
+        // strategy is "overwrite" here. Replace atomically via a same-directory
+        // temp file + rename, so a failed write never destroys the existing
+        // file (unlink-then-write used to lose the original on IO errors). The
+        // temp name stays short so very long file names cannot hit ENAMETOOLONG.
+        const tempPath = path.join(
+          directory,
+          `.pi-upload-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}.tmp`,
+        );
+        let tempWritten = false;
         try {
-          fs.unlinkSync(destination);
+          fs.writeFileSync(tempPath, bytes, { flag: "wx" });
+          tempWritten = true;
         } catch (error) {
           errors.push({ name: file.name, error: error instanceof Error ? error.message : String(error) });
           continue;
         }
+        try {
+          // rename() replaces the destination atomically on POSIX and Windows;
+          // it fails (EISDIR/EPERM) if the target became a directory in between.
+          fs.renameSync(tempPath, destination);
+          uploaded.push(file.name);
+        } catch (error) {
+          if (tempWritten) {
+            try { fs.unlinkSync(tempPath); } catch { /* best effort */ }
+          }
+          errors.push({ name: file.name, error: error instanceof Error ? error.message : String(error) });
+        }
+        continue;
       }
 
+      // No conflict: plain create with "wx" (atomic no-clobber) — a file that
+      // appears between inspection and write fails with EEXIST instead of
+      // silently overwriting under the "error" strategy.
       try {
         fs.writeFileSync(destination, bytes, { flag: "wx" });
         uploaded.push(file.name);
@@ -464,6 +538,16 @@ export async function GET(
       const documentMime = getDocumentMime(filePath);
       if (documentMime) {
         return streamFile(filePath, stat, documentMime, request.headers.get("range"));
+      }
+      // Binary files (archives, executables, media, …) cannot be previewed;
+      // tell the client so it can offer a download instead of showing mojibake
+      // or a misleading "too large for preview" error.
+      if (isLikelyBinaryFile(filePath, stat.size)) {
+        return NextResponse.json({
+          binary: true,
+          size: stat.size,
+          mime: "application/octet-stream",
+        });
       }
       if (stat.size > TEXT_PREVIEW_MAX_BYTES) {
         return NextResponse.json({ error: "File too large for preview (>256KB)" }, { status: 413 });
