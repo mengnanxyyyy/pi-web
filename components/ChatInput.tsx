@@ -16,6 +16,8 @@ import {
 import { FolderIcon, getFileIcon } from "./FileIcons";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useI18n } from "@/hooks/useI18n";
+import { formatExtensionStatusLine } from "./ExtensionStatusBar";
+import type { ExtensionStatusItem } from "@/lib/types";
 
 export interface AttachedImage {
   data: string;   // base64, no prefix
@@ -69,6 +71,8 @@ interface Props {
   draftKey?: string;
   /** Session working directory — enables the @ file autocomplete menu */
   cwd?: string | null;
+  /** Extension statuses (ctx.ui.setStatus) shown next to the model selector */
+  extensionStatuses?: ExtensionStatusItem[];
 }
 
 export interface ChatInputHandle {
@@ -322,6 +326,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   onPromptWithStreamingBehavior,
   draftKey,
   cwd,
+  extensionStatuses,
 }: Props, ref) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
@@ -1077,6 +1082,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     return thinkingLevelMap[lvl] ?? lvl;
   })();
   const toolPresetLabel = Object.entries(TOOL_PRESET_MAP).find(([, v]) => v === (toolPreset ?? "default"))?.[0] ?? "default";
+  const extensionStatusLine = formatExtensionStatusLine(extensionStatuses ?? []);
 
   // Close dropdowns on outside click
   useEffect(() => {
@@ -1964,6 +1970,33 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                     );
                   })()}
                 </div>
+            )}
+            {extensionStatusLine && (
+              <span
+                role="status"
+                title={extensionStatusLine}
+                style={{
+                  flex: "0 1 auto",
+                  minWidth: 0,
+                  display: "flex",
+                  alignItems: "center",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                  maxWidth: isMobile ? 120 : 260,
+                  marginLeft: 4,
+                  padding: "0 9px",
+                  height: 22,
+                  borderRadius: 999,
+                  border: "1px solid color-mix(in srgb, var(--border) 78%, transparent)",
+                  background: "var(--bg-panel)",
+                  color: "var(--text-muted)",
+                  fontFamily: "var(--font-mono)",
+                  fontSize: 11,
+                }}
+              >
+                {extensionStatusLine}
+              </span>
             )}
           </div>
 
