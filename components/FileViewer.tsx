@@ -39,6 +39,8 @@ interface FileData {
   content: string;
   language: string;
   size: number;
+  binary?: boolean;
+  mime?: string;
 }
 
 type DisplayMode = "source" | "preview" | "diff";
@@ -237,6 +239,65 @@ function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function BinaryFileViewer({ filePath, sourceSessionId, size }: { filePath: string; sourceSessionId?: string | null; size: number }) {
+  const { t } = useI18n();
+  return (
+    <div
+      style={{
+        height: "100%",
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 10,
+        padding: 24,
+        color: "var(--text-muted)",
+        fontSize: 13,
+      }}
+    >
+      <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ opacity: 0.7 }}>
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" />
+        <path d="M14 2v6h6" />
+        <circle cx="9" cy="13" r=".6" fill="currentColor" />
+        <circle cx="12" cy="13" r=".6" fill="currentColor" />
+        <circle cx="15" cy="13" r=".6" fill="currentColor" />
+        <path d="M9 17h6" />
+      </svg>
+      <div>{t("files.binaryCannotPreview")}</div>
+      <div style={{ fontSize: 11, fontFamily: "var(--font-mono)", color: "var(--text-dim)" }}>{formatSize(size)}</div>
+      <a
+        href={getFileApiUrl(filePath, "download", sourceSessionId)}
+        download={getFileName(filePath)}
+        title={t("files.download")}
+        aria-label={t("files.download")}
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          gap: 6,
+          height: 30,
+          padding: "0 14px",
+          marginTop: 4,
+          border: "1px solid var(--border)",
+          borderRadius: 6,
+          background: "var(--bg-panel)",
+          color: "var(--accent)",
+          fontSize: 12,
+          fontWeight: 600,
+          textDecoration: "none",
+          cursor: "pointer",
+        }}
+      >
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+          <polyline points="7 10 12 15 17 10" />
+          <line x1="12" y1="15" x2="12" y2="3" />
+        </svg>
+        {t("files.download")}
+      </a>
+    </div>
+  );
 }
 
 function diffLines(patch: string): DiffLine[] {
@@ -1004,6 +1065,10 @@ function TextFileViewer({ filePath, cwd, sourceSessionId, onOpenFile, onMentionL
         {error}
       </div>
     );
+  }
+
+  if (data?.binary) {
+    return <BinaryFileViewer filePath={filePath} sourceSessionId={sourceSessionId} size={data.size} />;
   }
 
   if (!data && !isDeletedDiff) return null;

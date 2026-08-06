@@ -11,6 +11,7 @@ import {
   normalizeFilePathSlashes,
 } from "@/lib/file-paths";
 import type { GitFileStatus, GitFileStatusKind, GitStatusResponse } from "@/lib/git-types";
+import { MAX_UPLOAD_FILE_BYTES, MAX_UPLOAD_TOTAL_BYTES } from "@/lib/upload-limits";
 import { useI18n } from "@/hooks/useI18n";
 import { PathLabel } from "./PathLabel";
 type Translate = ReturnType<typeof useI18n>["t"];
@@ -38,6 +39,8 @@ interface Props {
   onAtMention?: (relativePath: string, isDir: boolean) => void;
   onAtMentions?: (relativePaths: string[]) => void;
   onUploadBusyChange?: (busy: boolean) => void;
+  /** Called after at least one file was uploaded (used to reveal the tree). */
+  onUploaded?: () => void;
   changesCollapsed: boolean;
   onChangesCountChange?: (count: number) => void;
 }
@@ -162,6 +165,10 @@ function uploadFiles(
       "POST",
       `/api/files/${encodeFilePathForApi(targetDirectory)}?type=upload&conflict=${strategy}`,
     );
+    // A hung connection must not brick the upload UI forever (busy state has
+    // no other exit); localhost transfers finish far sooner than this.
+    xhr.timeout = 120_000;
+    xhr.ontimeout = () => reject(new Error("Upload timed out"));
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable && event.total > 0) {
         onProgress(Math.round((event.loaded / event.total) * 100));
@@ -522,6 +529,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   onAtMention,
   onAtMentions,
   onUploadBusyChange,
+  onUploaded,
   changesCollapsed,
   onChangesCountChange,
 }, ref) {
@@ -572,21 +580,23 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
     });
   }, []);
 
-  const applyUploadResult = useCallback((data: UploadResponse) => {
+  const applyUploadResult = useCallback((data: UploadResponse, extraSkipped: string[] = []) => {
     const uploaded = data.uploaded ?? [];
-    const skipped = data.skipped ?? [];
+    const skipped = [...(data.skipped ?? []), ...extraSkipped];
     const errors = data.errors ?? [];
     setUploadSummary({ uploaded, skipped, errors });
 
     if (uploaded.length > 0) {
       setHighlightedPaths(new Set(uploaded.map((name) => joinFilePath(cwd, name))));
       setTreeRefreshKey((key) => key + 1);
+      onUploaded?.();
     }
-  }, [cwd]);
+  }, [cwd, onUploaded]);
 
   const performUpload = useCallback(async (
     files: File[],
     strategy: UploadConflictStrategy,
+    extraSkipped: string[] = [],
   ) => {
     setPendingConflict(null);
     setUploadError(null);
@@ -607,7 +617,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
         throw new Error(data.error ?? `Upload failed (HTTP ${status})`);
       }
       setUploadProgress(100);
-      applyUploadResult(data);
+      applyUploadResult(data, extraSkipped);
     } catch (uploadFailure) {
       setUploadError(uploadFailure instanceof Error ? uploadFailure.message : String(uploadFailure));
     } finally {
@@ -617,6 +627,37 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
 
   const prepareUpload = useCallback(async (files: File[]) => {
     if (files.length === 0 || uploadBusy) return;
+
+    // Fast local pre-check so oversized uploads fail before any bytes move.
+    const overLimitFile = files.find((file) => file.size > MAX_UPLOAD_FILE_BYTES);
+    if (overLimitFile) {
+      setUploadError(`"${overLimitFile.name}" exceeds the 25MB per-file upload limit`);
+      return;
+    }
+    const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
+    if (totalBytes > MAX_UPLOAD_TOTAL_BYTES) {
+      setUploadError("Uploads must total 100MB or less");
+      return;
+    }
+
+    // Deduplicate by name (first occurrence wins) so one duplicate does not
+    // fail the whole batch — duplicates are reported as skipped afterwards.
+    const seenNames = new Set<string>();
+    const uniqueFiles: File[] = [];
+    const duplicateNames: string[] = [];
+    for (const file of files) {
+      if (seenNames.has(file.name)) {
+        duplicateNames.push(file.name);
+        continue;
+      }
+      seenNames.add(file.name);
+      uniqueFiles.push(file);
+    }
+    if (uniqueFiles.length === 0) {
+      setUploadError("Duplicate file names in upload");
+      return;
+    }
+
     setUploadSummary(null);
     setHighlightedPaths(new Set());
     setPendingConflict(null);
@@ -630,7 +671,10 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ fileNames: files.map((file) => file.name) }),
+          body: JSON.stringify({
+            fileNames: uniqueFiles.map((file) => file.name),
+            sizes: uniqueFiles.map((file) => file.size),
+          }),
         },
       );
       const data = await res.json().catch(() => ({})) as UploadResponse;
@@ -638,14 +682,14 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
 
       if (data.conflicts?.length) {
         setPendingConflict({
-          files,
+          files: uniqueFiles,
           conflicts: data.conflicts,
           nonReplaceable: data.nonReplaceable ?? [],
         });
         return;
       }
 
-      await performUpload(files, "error");
+      await performUpload(uniqueFiles, "error", duplicateNames);
     } catch (uploadFailure) {
       setUploadError(uploadFailure instanceof Error ? uploadFailure.message : String(uploadFailure));
     } finally {
