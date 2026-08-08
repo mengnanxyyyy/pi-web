@@ -2,7 +2,9 @@
 
 将 `pi-web-xyy` 注册为 systemd 服务、开机自启的完整示例。适用于已按 [release.md](./release.md) 全局安装 `pi-web-xyy` 的机器。
 
-> **本机警告**：本机已存在同名服务 `pi-web-xyy.service`（指向源码目录 `/home/<USER>/app/github/pi-web`，端口 7000）——**禁止停止、禁止修改**。在本机照做时请换服务名（如 `pi-web-xyy-npm.service`）和端口，或先确认旧服务已退役。
+> **本机现状**：本机生产部署已改为**用户级 systemd 服务**（端口 7700 专属，无需 sudo），完整方案见 [deploy.md](./deploy.md)。
+> 系统级同名服务 `pi-web-xyy.service`（指向源码目录 `/home/<USER>/app/github/pi-web`，端口 7000）**保持冻结——禁止停止、禁止修改**。
+> 本文档保留为**其他机器**的通用安装示例。
 
 ## 1. 创建服务文件
 

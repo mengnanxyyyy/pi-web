@@ -67,7 +67,8 @@ npm i -g ./dist/pi-web-xyy-<version>.tgz
 pi-web-xyy --no-open -p <端口>   # 前台运行, Ctrl+C 停止
 ```
 
-- 端口避开现有服务 `pi-web-xyy.service` 的 7000 与 dev 端口 30141，例如 7001
+- 本机现行生产服务为**用户级 systemd 服务，端口 7700（专属）**，部署与管理见 [deploy.md](./deploy.md)
+- 端口避开现有服务：系统级 `pi-web-xyy.service` 的 7000、用户级 7700、dev 30141、pi-web-server 8504
 - 会话/模型数据读取 `~/.pi/agent/`，与包安装位置无关
 
 ## 7. 验证
@@ -83,10 +84,11 @@ npm i -g ./dist/pi-web-xyy-<上一版本>.tgz   # 旧 tarball 留档在 dist/
 
 ## 注册为 systemd 服务 (可选)
 
-Ubuntu 24.04 开机自启、systemd 服务完整示例见 [systemd.md](./systemd.md)。本机现有服务 `pi-web-xyy.service` 保持冻结，照做时请换服务名与端口。
+Ubuntu 24.04 开机自启、systemd 服务完整示例见 [systemd.md](./systemd.md)（通用模板，其他机器用）。
+本机现行生产部署（用户级服务、7700 专属端口、升级/回滚流程）见 [deploy.md](./deploy.md)。
 
 ## 约束
 
-- 现有 systemd 服务 `pi-web-xyy.service`（指向源码目录 `/home/<USER>/app/github/pi-web`）**禁止停止、禁止修改**
+- 系统级 systemd 服务 `pi-web-xyy.service`（指向源码目录 `/home/<USER>/app/github/pi-web`，端口 7000）**禁止停止、禁止修改**；现行生产服务为本机用户级 `pi-web-xyy.service`（端口 7700，见 [deploy.md](./deploy.md)）
 - 发布过程在 `feat/build-package` 工作树进行；`next build` 是发布时的例外操作，平时开发只跑 `npm run dev`
 - 若将来需要远程部署或多人使用，可改回 `npm publish --access public` 流程（本文件第 4 步的 tarball 内容一致，可无缝切换）
