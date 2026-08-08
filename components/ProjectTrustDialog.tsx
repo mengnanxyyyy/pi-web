@@ -54,7 +54,7 @@ export function ProjectTrustDialog({
             height="20"
             viewBox="0 0 24 24"
             fill="none"
-            stroke="#f59e0b"
+            stroke="var(--ctp-yellow)"
             strokeWidth="2"
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -88,7 +88,7 @@ export function ProjectTrustDialog({
               {cwd}
             </code>
             {error && (
-              <div role="alert" style={{ marginTop: 10, color: "#ef4444", fontSize: 12, lineHeight: 1.5 }}>
+              <div role="alert" style={{ marginTop: 10, color: "var(--ctp-red)", fontSize: 12, lineHeight: 1.5 }}>
                 {error}
               </div>
             )}
@@ -130,7 +130,7 @@ export function ProjectTrustDialog({
               border: "1px solid var(--accent)",
               borderRadius: 5,
               background: "var(--accent)",
-              color: "white",
+              color: "var(--text-on-accent)",
               cursor: busy ? "wait" : "pointer",
               opacity: busy ? 0.7 : 1,
               fontSize: 12,

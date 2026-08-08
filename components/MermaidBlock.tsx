@@ -2,8 +2,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
-import { vs } from "react-syntax-highlighter/dist/cjs/styles/prism";
-import { vscDarkPlus } from "react-syntax-highlighter/dist/cjs/styles/prism";
+import { catppuccinMermaidConfig, catppuccinPrismTheme } from "@/lib/catppuccin-theme";
 import { useTheme } from "@/hooks/useTheme";
 import { useI18n } from "@/hooks/useI18n";
 import { copyText } from "@/lib/clipboard";
@@ -41,7 +40,7 @@ export function MermaidBlock({ code, isStreaming, defaultPreview = false }: Merm
         startOnLoad: false,
         securityLevel: "strict",
         suppressErrorRendering: true,
-        theme: isDark ? "dark" : "default",
+        ...catppuccinMermaidConfig(isDark),
       });
 
       const parsed = await mermaid.parse(code, { suppressErrors: true });
@@ -203,18 +202,18 @@ export function CodeBlock({ code, lang, headerAction }: CodeBlockProps) {
           <div ref={bodyRef} style={expanded ? undefined : { maxHeight: CODE_MAX_HEIGHT, overflow: "hidden" }}>
           <SyntaxHighlighter
             language={lang || "text"}
-            style={isDark ? vscDarkPlus : vs}
+            style={catppuccinPrismTheme(isDark)}
             showLineNumbers
             lineNumberStyle={{ color: "var(--text-dim)", fontStyle: "normal" }}
             customStyle={{
               margin: 0,
               padding: "11px 13px",
-              fontSize: 12.5,
+              fontSize: "0.78em", /* 跟随根字号缩放（16px 基准 ≈ 12.5px） */
               lineHeight: 1.62,
               borderRadius: 0,
               // Longhand only: the prism theme already sets backgroundColor, and
               // mixing shorthand `background` with it triggers React style warnings.
-              backgroundColor: "color-mix(in srgb, var(--bg) 92%, var(--bg-panel))",
+              backgroundColor: "var(--ctp-mantle)",
             }}
             codeTagProps={{ style: { fontFamily: "var(--font-mono)" } }}
           >

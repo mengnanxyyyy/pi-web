@@ -5,26 +5,27 @@ const ANSI_ESCAPE_AT_START_RE = /^\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~]|\][^\x07]
 const ANSI_SGR_RE = /\x1B\[([0-9;]*)m/g;
 const TUI_CURSOR_MARKER_RE = /\x1B_pi:c\x07/g;
 
+// Catppuccin style-guide 的 Terminals 映射；具体色值随主题切换（globals.css --ansi-*）
 const ANSI_8_COLORS = [
-  "#1f2937",
-  "#dc2626",
-  "#16a34a",
-  "#d97706",
-  "#2563eb",
-  "#9333ea",
-  "#0891b2",
-  "#6b7280",
+  "var(--ansi-0)",
+  "var(--ansi-1)",
+  "var(--ansi-2)",
+  "var(--ansi-3)",
+  "var(--ansi-4)",
+  "var(--ansi-5)",
+  "var(--ansi-6)",
+  "var(--ansi-7)",
 ];
 
 const ANSI_BRIGHT_COLORS = [
-  "#9ca3af",
-  "#ef4444",
-  "#22c55e",
-  "#f59e0b",
-  "#3b82f6",
-  "#a855f7",
-  "#06b6d4",
-  "#e5e7eb",
+  "var(--ansi-8)",
+  "var(--ansi-9)",
+  "var(--ansi-10)",
+  "var(--ansi-11)",
+  "var(--ansi-12)",
+  "var(--ansi-13)",
+  "var(--ansi-14)",
+  "var(--ansi-15)",
 ];
 
 export interface AnsiSegment {

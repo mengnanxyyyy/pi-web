@@ -16,6 +16,7 @@ import { PluginsConfig } from "./PluginsConfig";
 import { ProjectTrustDialog } from "./ProjectTrustDialog";
 import { BranchNavigator } from "./BranchNavigator";
 import { useTheme } from "@/hooks/useTheme";
+import { useDisplaySettings, SCALE_MIN, SCALE_MAX } from "@/hooks/useDisplaySettings";
 import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useViewportHeight } from "@/hooks/useViewportHeight";
@@ -62,6 +63,19 @@ export function AppShell() {
   const [initialNavigation] = useState(() => getInitialNavigation(searchParams));
   const { isDark, toggleTheme } = useTheme();
   const { locale, setLocale, t: translate, supportedLocales } = useI18n();
+  const { scale: fontScale, font: mdFont, updateScale: setFontScale, updateFont: setMdFont, reset: resetDisplay } = useDisplaySettings();
+  // 实际渲染的根字号（clamp 分辨率自适应 × 用户缩放），用于设置面板实时显示
+  const [actualFontPx, setActualFontPx] = useState(16);
+  useEffect(() => {
+    const read = () => {
+      const px = parseFloat(getComputedStyle(document.documentElement).fontSize);
+      if (Number.isFinite(px) && px > 0) setActualFontPx(px);
+    };
+    read();
+    const ro = new ResizeObserver(read);
+    ro.observe(document.documentElement);
+    return () => ro.disconnect();
+  }, [fontScale]);
   const isMobile = useIsMobile();
   useViewportHeight();
   const [selectedSession, setSelectedSession] = useState<SessionInfo | null>(null);
@@ -154,6 +168,7 @@ export function AppShell() {
   const chatInputRef = useRef<ChatInputHandle | null>(null);
   const topBarRef = useRef<HTMLDivElement>(null);
   const languageBtnRef = useRef<HTMLButtonElement>(null);
+  const settingsBtnRef = useRef<HTMLButtonElement>(null);
 
   // Branch navigator state — populated by ChatWindow via onBranchDataChange
   const [branchTree, setBranchTree] = useState<SessionTreeNode[]>([]);
@@ -210,10 +225,10 @@ export function AppShell() {
   }, []);
 
   // Single active panel — only one dropdown open at a time
-  const [activeTopPanel, setActiveTopPanel] = useState<"branches" | "system" | "session" | "language" | null>(null);
+  const [activeTopPanel, setActiveTopPanel] = useState<"branches" | "system" | "session" | "language" | "settings" | null>(null);
   const [topPanelPos, setTopPanelPos] = useState<{ top: number; left: number; width: number } | null>(null);
 
-  const toggleTopPanel = useCallback((panel: "branches" | "system" | "session" | "language") => {
+  const toggleTopPanel = useCallback((panel: "branches" | "system" | "session" | "language" | "settings") => {
     if (isMobile) setSidebarOpen(false);
     setActiveTopPanel((cur) => cur === panel ? null : panel);
   }, [isMobile]);
@@ -242,12 +257,23 @@ export function AppShell() {
         setTopPanelPos({ top: topBarRect.bottom, left, width });
         return;
       }
+      if (activeTopPanel === "settings" && !isMobile && settingsBtnRef.current) {
+        const buttonRect = settingsBtnRef.current.getBoundingClientRect();
+        const width = 284;
+        const left = Math.min(
+          buttonRect.left - 1,
+          Math.max(topBarRect.left, topBarRect.right - width),
+        );
+        setTopPanelPos({ top: topBarRect.bottom, left, width });
+        return;
+      }
       setTopPanelPos({ top: topBarRect.bottom, left: topBarRect.left, width: topBarRect.width });
     };
     update();
     const ro = new ResizeObserver(update);
     ro.observe(topBarRef.current);
     if (languageBtnRef.current) ro.observe(languageBtnRef.current);
+    if (settingsBtnRef.current) ro.observe(settingsBtnRef.current);
     return () => ro.disconnect();
   }, [activeTopPanel, isMobile]);
 
@@ -853,7 +879,7 @@ export function AppShell() {
           transform: translateY(0);
           filter: blur(0);
           background: color-mix(in srgb, var(--accent) 8%, var(--bg-panel));
-          box-shadow: 0 18px 44px rgba(37,99,235,0.16);
+          box-shadow: 0 18px 44px color-mix(in srgb, var(--ctp-blue) 18%, transparent);
         }
         100% {
           opacity: 1;
@@ -1023,6 +1049,33 @@ export function AppShell() {
             )}
            </button>
            <button
+             ref={settingsBtnRef}
+             type="button"
+             onClick={() => toggleTopPanel("settings")}
+             title={translate("settings.title")}
+             aria-label={translate("settings.title")}
+             aria-haspopup="menu"
+             aria-expanded={activeTopPanel === "settings"}
+             aria-pressed={activeTopPanel === "settings"}
+             style={{
+               display: "flex", alignItems: "center", justifyContent: "center",
+               width: TOP_BAR_ICON_BUTTON_SIZE, height: TOP_BAR_ICON_BUTTON_SIZE, padding: 0,
+               background: activeTopPanel === "settings" ? "var(--bg-selected)" : "none",
+               border: "none", borderRight: "1px solid var(--border)",
+               color: activeTopPanel === "settings" ? "var(--text)" : "var(--text-muted)",
+               cursor: "pointer", flexShrink: 0, transition: "color 0.12s",
+             }}
+             onMouseEnter={(e) => { e.currentTarget.style.color = "var(--text)"; }}
+             onMouseLeave={(e) => {
+               e.currentTarget.style.color = activeTopPanel === "settings" ? "var(--text)" : "var(--text-muted)";
+             }}
+           >
+             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+               <circle cx="12" cy="12" r="3" />
+               <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
+             </svg>
+           </button>
+           <button
              ref={languageBtnRef}
              type="button"
              onClick={() => toggleTopPanel("language")}
@@ -1081,7 +1134,7 @@ export function AppShell() {
                 background: "none",
                 border: "none",
                 borderRight: "1px solid var(--border)",
-                color: "#d97706",
+                color: "var(--ctp-yellow)",
                 cursor: "pointer",
                 flexShrink: 0,
                 fontSize: 11,
@@ -1197,7 +1250,7 @@ export function AppShell() {
                       background: "none", border: "none",
                       borderTop: "2px solid transparent",
                       borderRight: "1px solid var(--border)",
-                      color: isError ? "#dc2626" : isSuccess ? "var(--accent)" : disabled ? "var(--text-dim)" : "var(--text-muted)",
+                      color: isError ? "var(--ctp-red)" : isSuccess ? "var(--accent)" : disabled ? "var(--text-dim)" : "var(--text-muted)",
                       cursor: disabled ? "not-allowed" : "pointer",
                       opacity: disabled && autoNameStatus.kind !== "naming" ? 0.45 : 1,
                       flexShrink: 0, fontSize: 11, whiteSpace: "nowrap",
@@ -1205,11 +1258,11 @@ export function AppShell() {
                     }}
                     onMouseEnter={(e) => {
                       if (disabled) return;
-                      e.currentTarget.style.color = isError ? "#dc2626" : "var(--text)";
+                      e.currentTarget.style.color = isError ? "var(--ctp-red)" : "var(--text)";
                       e.currentTarget.style.background = "var(--bg-hover)";
                     }}
                     onMouseLeave={(e) => {
-                      e.currentTarget.style.color = isError ? "#dc2626" : isSuccess ? "var(--accent)" : disabled ? "var(--text-dim)" : "var(--text-muted)";
+                      e.currentTarget.style.color = isError ? "var(--ctp-red)" : isSuccess ? "var(--accent)" : disabled ? "var(--text-dim)" : "var(--text-muted)";
                       e.currentTarget.style.background = "none";
                     }}
                   >
@@ -1384,6 +1437,148 @@ export function AppShell() {
               overflowY: "auto",
               zIndex: 500,
             }}>
+              {activeTopPanel === "settings" && (
+                <div
+                  role="menu"
+                  aria-label={translate("settings.title")}
+                  style={{
+                    background: "var(--bg-panel)",
+                    borderLeft: "1px solid var(--border)",
+                    borderRight: "1px solid var(--border)",
+                    borderBottom: "1px solid var(--border)",
+                    overflow: "hidden",
+                    padding: "10px 12px",
+                    width: 260,
+                  }}
+                >
+                  {/* 主题切换 */}
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
+                    <span style={{ fontSize: 12, color: "var(--text-muted)" }}>{translate("settings.theme")}</span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        toggleTheme({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
+                      }}
+                      title={isDark ? translate("theme.light") : translate("theme.dark")}
+                      aria-pressed={isDark}
+                      style={{
+                        display: "inline-flex", alignItems: "center", gap: 6,
+                        height: 26, padding: "0 10px",
+                        border: "1px solid var(--border)", borderRadius: 5,
+                        background: "var(--bg)", color: "var(--text)",
+                        cursor: "pointer", fontSize: 12,
+                      }}
+                    >
+                      {isDark ? (
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <circle cx="12" cy="12" r="5" />
+                          <line x1="12" y1="1" x2="12" y2="3" /><line x1="12" y1="21" x2="12" y2="23" />
+                          <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" /><line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
+                          <line x1="1" y1="12" x2="3" y2="12" /><line x1="21" y1="12" x2="23" y2="12" />
+                          <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" /><line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
+                        </svg>
+                      ) : (
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+                        </svg>
+                      )}
+                      <span>{isDark ? translate("theme.dark") : translate("theme.light")}</span>
+                    </button>
+                  </div>
+
+                  {/* 字体选择 */}
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
+                    <span style={{ fontSize: 12, color: "var(--text-muted)" }}>{translate("settings.font")}</span>
+                    <select
+                      value={mdFont}
+                      onChange={(e) => setMdFont(e.target.value as "default" | "wenkai" | "mono")}
+                      style={{
+                        height: 26, padding: "0 6px",
+                        border: "1px solid var(--border)", borderRadius: 5,
+                        background: "var(--bg)", color: "var(--text)",
+                        fontSize: 12, cursor: "pointer", maxWidth: 150,
+                      }}
+                    >
+                      <option value="default">{translate("settings.font.default")}</option>
+                      <option value="wenkai">{translate("settings.font.wenkai")}</option>
+                      <option value="mono">{translate("settings.font.mono")}</option>
+                    </select>
+                  </div>
+
+                  {/* 字号滑块：1% 步进，60%–160% 范围，实时显示百分比 + 实际像素 */}
+                  <div style={{ marginBottom: 4 }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
+                      <span style={{ fontSize: 12, color: "var(--text-muted)" }}>{translate("settings.fontSize")}</span>
+                      <span style={{ fontSize: 12, color: "var(--text)", fontVariantNumeric: "tabular-nums", fontWeight: 600 }}>
+                        {Math.round(fontScale * 100)}% · {actualFontPx.toFixed(1)}px
+                        {fontScale === 1 && <span style={{ color: "var(--text-dim)", fontWeight: 400 }}>（{translate("settings.fontSizeAuto")}）</span>}
+                      </span>
+                    </div>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                      <button
+                        type="button"
+                        onClick={() => setFontScale(fontScale - 0.01)}
+                        disabled={fontScale <= SCALE_MIN}
+                        aria-label="−1%"
+                        style={{
+                          width: 22, height: 22, padding: 0, flexShrink: 0,
+                          border: "1px solid var(--border)", borderRadius: 4,
+                          background: "var(--bg)", color: "var(--text)",
+                          cursor: fontScale <= SCALE_MIN ? "not-allowed" : "pointer",
+                          fontSize: 13, lineHeight: 1,
+                          opacity: fontScale <= SCALE_MIN ? 0.4 : 1,
+                        }}
+                      >−</button>
+                      <input
+                        type="range"
+                        min={SCALE_MIN}
+                        max={SCALE_MAX}
+                        step={0.01}
+                        value={fontScale}
+                        onChange={(e) => setFontScale(Number(e.target.value))}
+                        style={{ flex: 1, accentColor: "var(--accent)", cursor: "pointer" }}
+                        aria-label={translate("settings.fontSize")}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setFontScale(fontScale + 0.01)}
+                        disabled={fontScale >= SCALE_MAX}
+                        aria-label="+1%"
+                        style={{
+                          width: 22, height: 22, padding: 0, flexShrink: 0,
+                          border: "1px solid var(--border)", borderRadius: 4,
+                          background: "var(--bg)", color: "var(--text)",
+                          cursor: fontScale >= SCALE_MAX ? "not-allowed" : "pointer",
+                          fontSize: 13, lineHeight: 1,
+                          opacity: fontScale >= SCALE_MAX ? 0.4 : 1,
+                        }}
+                      >+</button>
+                    </div>
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10, color: "var(--text-dim)", marginTop: 2 }}>
+                      <span>60%</span>
+                      <span>100%</span>
+                      <span>160%</span>
+                    </div>
+                  </div>
+
+                  {/* 重置 */}
+                  <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 8, paddingTop: 8, borderTop: "1px solid var(--border)" }}>
+                    <button
+                      type="button"
+                      onClick={resetDisplay}
+                      style={{
+                        height: 24, padding: "0 10px",
+                        border: "none", borderRadius: 5,
+                        background: "var(--bg-hover)", color: "var(--text-muted)",
+                        cursor: "pointer", fontSize: 11,
+                      }}
+                    >
+                      {translate("settings.reset")}
+                    </button>
+                  </div>
+                </div>
+              )}
               {activeTopPanel === "language" && (
                 <div
                   role="menu"
