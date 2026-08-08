@@ -1,7 +1,15 @@
 {
   "name": "pi-web-xyy",
-  "version": "0.8.6-0.1",
+  "version": "0.8.7-0.1",
   "description": "Web UI for the pi coding agent (xyy custom build)",
+  "homepage": "https://github.com/mengnanxyyyy/pi-web#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mengnanxyyyy/pi-web.git"
+  },
+  "bugs": {
+    "url": "https://github.com/mengnanxyyyy/pi-web/issues"
+  },
   "license": "MIT",
   "engines": {
     "node": ">=22.19.0"
@@ -27,13 +35,14 @@
     "start": "next start -H 127.0.0.1 -p 30141",
     "start:lan": "next start -H 0.0.0.0 -p 30141",
     "lint": "eslint .",
+    "test": "node --experimental-strip-types --test lib/markdown.test.mjs",
     "release": "npm version patch --no-git-tag-version && npm run build && npm publish --access public"
   },
   "dependencies": {
-    "@earendil-works/pi-agent-core": "0.83.0",
-    "@earendil-works/pi-ai": "0.83.0",
-    "@earendil-works/pi-coding-agent": "0.83.0",
-    "@earendil-works/pi-tui": "0.83.0",
+    "@earendil-works/pi-agent-core": "0.84.0",
+    "@earendil-works/pi-ai": "0.84.0",
+    "@earendil-works/pi-coding-agent": "0.84.0",
+    "@earendil-works/pi-tui": "0.84.0",
     "next": "16.2.12",
     "proper-lockfile": "4.1.2",
     "react": "^19.2.4",
@@ -63,6 +72,6 @@
     "remark-gfm": "^4.0.1",
     "remark-math": "^6.0.0",
     "tailwindcss": "^4.2.2",
-    "typescript": "^5"
+    "typescript": "^5.9.3"
   }
 }
