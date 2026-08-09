@@ -83,6 +83,7 @@ export const enLocale: LocalePlugin = {
     "sidebar.refresh": "Refresh",
     "sidebar.selectProject": "Select project…",
     "sidebar.filterProjects": "Filter projects…",
+    "sidebar.openInNewWindow": "Open project in new window",
     "sidebar.noMatchingProjects": "No matching projects",
     "sidebar.useDefaultDirectory": "Use default directory",
     "sidebar.customPath": "Custom path…",
