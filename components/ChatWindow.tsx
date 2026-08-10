@@ -416,7 +416,12 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
         Math.ceil(targetTop - maxScrollTopWithoutAnchor),
       );
 
-      if (nextPromptAnchorSpacerHeight !== promptAnchorSpacerHeightRef.current) {
+      // Compare with a 1px tolerance: Math.ceil amplifies sub-pixel layout
+      // jitter (scrollbar toggling, in-flight markdown/image layout) into an
+      // alternating 100↔101 oscillation that never converges. Without the
+      // tolerance the measure → setState → re-measure loop spins forever and
+      // React bails out with error #185 (Maximum update depth exceeded).
+      if (Math.abs(nextPromptAnchorSpacerHeight - promptAnchorSpacerHeightRef.current) > 1) {
         const needsInitialScroll = promptAnchorSpacerHeightRef.current === 0
           && nextPromptAnchorSpacerHeight > 0;
         promptAnchorSpacerHeightRef.current = nextPromptAnchorSpacerHeight;
@@ -447,7 +452,11 @@ export function ChatWindow({ session, newSessionCwd, onAgentEnd, onSessionCreate
     promptAnchorSpacerHeight,
     scrollContainerRef,
     scrollUserMsgToTop,
-    streamState.streamingMessage,
+    // NOTE: streamState.streamingMessage is deliberately not a dependency.
+    // Streaming content changes resize the anchor message/container, which the
+    // ResizeObserver already picks up; keeping the streaming message here would
+    // tear down and rebuild the observer on every stream tick and re-run the
+    // measurement without need.
   ]);
 
   const availableThinkingLevels = displayModelValue
