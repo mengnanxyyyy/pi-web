@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useState, useCallback, useMemo, useRef, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useState, useCallback, useMemo, useRef, type CSSProperties, type ReactNode } from "react";
 import type { SessionInfo } from "@/lib/types";
 import { useI18n } from "@/hooks/useI18n";
 import { branchColor } from "@/lib/branch-color";
@@ -152,6 +152,14 @@ const SESSION_GROUPS: { key: SessionGroupKey; labelKey: string }[] = [
   { key: "yesterday", labelKey: "sidebar.yesterday" },
   { key: "earlier", labelKey: "sidebar.earlier" },
 ];
+
+/** Fixed group-header height (px) — stacked sticky headers rely on it. */
+const GROUP_HEADER_HEIGHT = 26;
+
+/** How long a just-expanded group stays exempt from auto-collapse (ms) — long
+ *  enough for the smooth reveal scroll to finish, so its body isn't folded
+ *  right back up while it is still above the viewport mid-scroll. */
+const EXPAND_GRACE_MS = 1500;
 
 function loadPinnedSessionIds(): string[] {
   if (typeof window === "undefined") return [];
@@ -420,7 +428,13 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   const [unreadSessionIds, setUnreadSessionIds] = useState<Set<string>>(() => loadUnreadSessionIds());
   const [pinnedSessionIds, setPinnedSessionIds] = useState<string[]>(() => loadPinnedSessionIds());
   const [collapsedGroups, setCollapsedGroups] = useState<Record<SessionGroupKey, boolean>>(() => loadCollapsedGroups());
-  // Which accordion header is currently hovered (drives chevron/label/bg feedback).
+  // Scroll container of the session list (used to scroll a just-expanded group into view).
+  const sessionListScrollRef = useRef<HTMLDivElement | null>(null);
+  // Timestamp of the last deliberate expansion per group — handleSessionListScroll
+  // skips a group for EXPAND_GRACE_MS after the user expanded it, so the smooth
+  // reveal scroll isn't undone before its rows enter the viewport.
+  const expandedAtRef = useRef<Partial<Record<SessionGroupKey, number>>>({});
+  // Which group header row is hovered (drives row background feedback).
   const [hoveredGroup, setHoveredGroup] = useState<SessionGroupKey | null>(null);
   // Pinned-zone drag & drop state (native HTML5 DnD). `overId`/`pos` drive the
   // 2px drop indicator; `visualId` is applied a frame later so the browser
@@ -903,7 +917,65 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   }, []);
 
   const toggleGroup = useCallback((key: SessionGroupKey) => {
+    const willExpand = collapsedGroups[key]; // current collapsed → about to expand
+    const index = SESSION_GROUPS.findIndex((g) => g.key === key);
     setCollapsedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
+    if (willExpand) {
+      // Stamp the deliberate expansion so the auto-collapse pass (see
+      // handleSessionListScroll) leaves this group alone while the reveal
+      // scroll below is still running — otherwise the just-inserted body,
+      // whose flow position sits above the viewport until the scroll lands,
+      // would be folded right back up ("clicking does nothing").
+      expandedAtRef.current[key] = performance.now();
+      requestAnimationFrame(() => {
+        const container = sessionListScrollRef.current;
+        if (!container) return;
+        const body = container.querySelector<HTMLElement>(`[data-group-body="${key}"]`);
+        if (!body) return;
+        // Target: the group's header pinned at its sticky stack slot
+        // (index * GROUP_HEADER_HEIGHT) with the expanded rows directly below
+        // it. A stuck sticky header is already "in view", so scrollIntoView
+        // would scroll at most a few pixels and the rows would stay hidden —
+        // compute the exact scroll offset instead.
+        const containerRect = container.getBoundingClientRect();
+        const bodyRect = body.getBoundingClientRect();
+        const bodyPos = bodyRect.top - containerRect.top;
+        const desired = (index + 1) * GROUP_HEADER_HEIGHT;
+        container.scrollTo({ top: container.scrollTop + bodyPos - desired, behavior: "smooth" });
+      });
+    } else {
+      // Manual collapse — drop any remaining auto-collapse exemption.
+      delete expandedAtRef.current[key];
+    }
+  }, [collapsedGroups]);
+
+  // Auto-collapse groups whose content has fully scrolled past the top of the
+  // list — scrolling down keeps earlier groups folded so the header stack stays
+  // compact, and re-expanding one scrolls back to it (see toggleGroup).
+  const handleSessionListScroll = useCallback(() => {
+    const container = sessionListScrollRef.current;
+    if (!container) return;
+    const containerTop = container.getBoundingClientRect().top;
+    const now = performance.now();
+    setCollapsedGroups((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const { key } of SESSION_GROUPS) {
+        if (next[key]) continue; // already collapsed
+        // A group the user just expanded is exempt while its reveal scroll is
+        // still settling — the body sits above the viewport until the scroll
+        // lands, and folding it then would undo the expansion.
+        if (now - (expandedAtRef.current[key] ?? -Infinity) < EXPAND_GRACE_MS) continue;
+        const body = container.querySelector<HTMLElement>(`[data-group-body="${key}"]`);
+        if (!body) continue;
+        // Fully above the visible list → fold it away.
+        if (body.getBoundingClientRect().bottom <= containerTop) {
+          next[key] = true;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
   }, []);
 
   const resetDrag = useCallback(() => {
@@ -1647,7 +1719,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
       </div>
 
       {/* Session list */}
-      <div className="session-scroll" style={{ flex: explorerOpen && (selectedCwdProp || selectedCwd) ? "1 1 0" : "1 1 auto", overflowY: "auto", padding: "0", minHeight: 80 }}>
+      <div ref={sessionListScrollRef} onScroll={handleSessionListScroll} className="session-scroll" style={{ flex: explorerOpen && (selectedCwdProp || selectedCwd) ? "1 1 0" : "1 1 auto", overflowY: "auto", padding: "0", minHeight: 80 }}>
         {loading && (
           <div style={{ padding: "16px 14px", color: "var(--text-muted)", fontSize: 12 }}>
             {t("sidebar.loading")}
@@ -1665,15 +1737,20 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
         )}
         {!loading && !error && filteredSessions.length > 0 && (
           <div style={{ padding: "2px 4px 10px" }}>
-            {SESSION_GROUPS.map(({ key, labelKey }) => {
+            {SESSION_GROUPS.map(({ key, labelKey }, index) => {
               const collapsed = collapsedGroups[key];
               const items = key === "pinned" ? pinnedSessions : timeBuckets[key];
               return (
-                <div key={key} style={{ marginBottom: 4 }}>
-                  {/* Group header — click toggles the accordion */}
+                <Fragment key={key}>
+                  {/* Group header — stacked sticky: each header pins at
+                      index * GROUP_HEADER_HEIGHT, so scrolled-past groups
+                      keep their headers stacked on top. Must be a direct
+                      child of the scrolling content (not wrapped in the group
+                      container), otherwise sticky is bounded by the group. */}
                   <div
                     role="button"
                     tabIndex={0}
+                    data-group={key}
                     onClick={() => toggleGroup(key)}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" || e.key === " ") {
@@ -1686,14 +1763,17 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
                     title={collapsed ? t("sidebar.expandGroup") : t("sidebar.collapseGroup")}
                     aria-expanded={!collapsed}
                     style={{
+                      position: "sticky",
+                      top: index * GROUP_HEADER_HEIGHT,
+                      zIndex: 1,
+                      height: GROUP_HEADER_HEIGHT,
                       display: "flex",
                       alignItems: "center",
                       gap: 7,
-                      padding: "5px 0 4px",
-                      borderRadius: 6,
                       cursor: "pointer",
                       userSelect: "none",
-                      background: hoveredGroup === key ? "var(--bg-hover)" : "transparent",
+                      background: hoveredGroup === key ? "var(--bg-hover)" : "var(--bg-panel)",
+                      boxShadow: "0 1px 0 var(--border)",
                       transition: "background 0.12s ease",
                     }}
                   >
@@ -1745,7 +1825,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
                     )}
                   </div>
                   {!collapsed && (
-                    <div>
+                    <div data-group-body={key} style={{ marginBottom: 4 }}>
                       {items.length === 0 && (
                         <div style={{ padding: "2px 12px 8px", fontSize: 11, color: "var(--text-dim)" }}>
                           {key === "pinned" ? t("sidebar.pinnedEmpty") : t("sidebar.groupEmpty")}
@@ -1777,7 +1857,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
                       ))}
                     </div>
                   )}
-                </div>
+                </Fragment>
               );
             })}
           </div>
