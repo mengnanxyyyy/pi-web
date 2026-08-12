@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useState, useCallback, useRef, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useState, useCallback, useMemo, useRef, type CSSProperties, type ReactNode } from "react";
 import type { SessionInfo } from "@/lib/types";
 import { useI18n } from "@/hooks/useI18n";
+import { branchColor } from "@/lib/branch-color";
 import { PathLabel } from "./PathLabel";
 import { DirectoryPicker } from "./DirectoryPicker";
 import { FileExplorer, type FileExplorerHandle } from "./FileExplorer";
@@ -138,18 +139,97 @@ function saveUnreadSessionIds(ids: Set<string>): void {
   }
 }
 
-function formatRelativeTime(dateStr: string): string {
-  const date = new Date(dateStr);
+/** localStorage key for the pinned-session ordered id list. */
+const PINNED_SESSIONS_STORAGE_KEY = "pi-web:sidebar-pinned-sessions";
+/** localStorage key for which accordion groups are collapsed. */
+const COLLAPSED_GROUPS_STORAGE_KEY = "pi-web:sidebar-collapsed-groups";
+
+type SessionGroupKey = "pinned" | "today" | "yesterday" | "earlier";
+
+const SESSION_GROUPS: { key: SessionGroupKey; labelKey: string }[] = [
+  { key: "pinned", labelKey: "sidebar.pinned" },
+  { key: "today", labelKey: "sidebar.today" },
+  { key: "yesterday", labelKey: "sidebar.yesterday" },
+  { key: "earlier", labelKey: "sidebar.earlier" },
+];
+
+/** Fixed group-header height (px) — stacked sticky headers rely on it. */
+const GROUP_HEADER_HEIGHT = 26;
+
+/** How long a just-expanded group stays exempt from auto-collapse (ms) — long
+ *  enough for the smooth reveal scroll to finish, so its body isn't folded
+ *  right back up while it is still above the viewport mid-scroll. */
+const EXPAND_GRACE_MS = 1500;
+
+function loadPinnedSessionIds(): string[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(PINNED_SESSIONS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (Array.isArray(parsed)) return parsed.filter((id): id is string => typeof id === "string");
+    return [];
+  } catch {
+    return [];
+  }
+}
+
+function savePinnedSessionIds(ids: string[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (ids.length === 0) window.localStorage.removeItem(PINNED_SESSIONS_STORAGE_KEY);
+    else window.localStorage.setItem(PINNED_SESSIONS_STORAGE_KEY, JSON.stringify(ids));
+  } catch {
+    // ignore storage quota / privacy-mode errors
+  }
+}
+
+/** Default: pinned / today / yesterday expanded, earlier collapsed. */
+function defaultCollapsedGroups(): Record<SessionGroupKey, boolean> {
+  return { pinned: false, today: false, yesterday: false, earlier: true };
+}
+
+function loadCollapsedGroups(): Record<SessionGroupKey, boolean> {
+  const defaults = defaultCollapsedGroups();
+  if (typeof window === "undefined") return defaults;
+  try {
+    const raw = window.localStorage.getItem(COLLAPSED_GROUPS_STORAGE_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object") return defaults;
+    const record = parsed as Record<string, unknown>;
+    const next = { ...defaults };
+    for (const key of Object.keys(defaults) as SessionGroupKey[]) {
+      if (typeof record[key] === "boolean") next[key] = record[key] as boolean;
+    }
+    return next;
+  } catch {
+    return defaults;
+  }
+}
+
+function saveCollapsedGroups(collapsed: Record<SessionGroupKey, boolean>): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(COLLAPSED_GROUPS_STORAGE_KEY, JSON.stringify(collapsed));
+  } catch {
+    // ignore storage quota / privacy-mode errors
+  }
+}
+
+/**
+ * Local-timezone bucket for a session's modified timestamp.
+ * Future timestamps (clock skew) land in "today".
+ */
+function timeGroupKey(modified: string): "today" | "yesterday" | "earlier" {
+  const date = new Date(modified);
   const now = new Date();
-  const diff = now.getTime() - date.getTime();
-  const mins = Math.floor(diff / 60000);
-  const hours = Math.floor(diff / 3600000);
-  const days = Math.floor(diff / 86400000);
-  if (mins < 1) return "just now";
-  if (mins < 60) return `${mins}m ago`;
-  if (hours < 24) return `${hours}h ago`;
-  if (days < 7) return `${days}d ago`;
-  return date.toLocaleDateString();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (date >= startOfToday) return "today";
+  const startOfYesterday = new Date(startOfToday);
+  startOfYesterday.setDate(startOfToday.getDate() - 1);
+  if (date >= startOfYesterday) return "yesterday";
+  return "earlier";
 }
 
 /**
@@ -222,55 +302,6 @@ function AnimatedDropdown({ open, children, style }: { open: boolean; children: 
 }
 
 
-
-interface SessionTreeNode {
-  session: SessionInfo;
-  children: SessionTreeNode[];
-}
-
-function buildSessionTree(sessions: SessionInfo[]): SessionTreeNode[] {
-  const byId = new Map<string, SessionTreeNode>();
-  for (const s of sessions) {
-    byId.set(s.id, { session: s, children: [] });
-  }
-
-  // Build a map of parentSessionId chains so we can resolve missing ancestors
-  const parentOf = new Map<string, string>();
-  for (const s of sessions) {
-    if (s.parentSessionId) parentOf.set(s.id, s.parentSessionId);
-  }
-
-  // Walk up the parentSessionId chain to find the nearest ancestor that exists in byId
-  function resolveAncestor(id: string): string | null {
-    let cur = parentOf.get(id);
-    const visited = new Set<string>();
-    while (cur) {
-      if (visited.has(cur)) return null; // cycle guard
-      visited.add(cur);
-      if (byId.has(cur)) return cur;
-      cur = parentOf.get(cur);
-    }
-    return null;
-  }
-
-  const roots: SessionTreeNode[] = [];
-  for (const node of byId.values()) {
-    const ancestor = resolveAncestor(node.session.id);
-    if (ancestor) {
-      byId.get(ancestor)!.children.push(node);
-    } else {
-      roots.push(node);
-    }
-  }
-
-  // Sort each level by modified desc
-  const sort = (nodes: SessionTreeNode[]) => {
-    nodes.sort((a, b) => b.session.modified.localeCompare(a.session.modified));
-    nodes.forEach((n) => sort(n.children));
-  };
-  sort(roots);
-  return roots;
-}
 
 const SCRAMBLE_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*";
 
@@ -395,6 +426,21 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   const [explorerRefreshDone, setExplorerRefreshDone] = useState(false);
   const [runningSessionIds, setRunningSessionIds] = useState<Set<string>>(() => new Set());
   const [unreadSessionIds, setUnreadSessionIds] = useState<Set<string>>(() => loadUnreadSessionIds());
+  const [pinnedSessionIds, setPinnedSessionIds] = useState<string[]>(() => loadPinnedSessionIds());
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<SessionGroupKey, boolean>>(() => loadCollapsedGroups());
+  // Scroll container of the session list (used to scroll a just-expanded group into view).
+  const sessionListScrollRef = useRef<HTMLDivElement | null>(null);
+  // Timestamp of the last deliberate expansion per group — handleSessionListScroll
+  // skips a group for EXPAND_GRACE_MS after the user expanded it, so the smooth
+  // reveal scroll isn't undone before its rows enter the viewport.
+  const expandedAtRef = useRef<Partial<Record<SessionGroupKey, number>>>({});
+  // Which group header row is hovered (drives row background feedback).
+  const [hoveredGroup, setHoveredGroup] = useState<SessionGroupKey | null>(null);
+  // Pinned-zone drag & drop state (native HTML5 DnD). `overId`/`pos` drive the
+  // 2px drop indicator; `visualId` is applied a frame later so the browser
+  // captures the drag image at full opacity before the source row fades.
+  const [dragState, setDragState] = useState<{ dragId: string | null; overId: string | null; pos: "before" | "after" | null }>({ dragId: null, overId: null, pos: null });
+  const [dragVisualId, setDragVisualId] = useState<string | null>(null);
   const previousRunningSessionIdsRef = useRef<Set<string>>(new Set());
   // Once polling has delivered a snapshot it is the source of truth for
   // running state; late /api/sessions responses must not overwrite it.
@@ -447,6 +493,16 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   useEffect(() => {
     saveUnreadSessionIds(unreadSessionIds);
   }, [unreadSessionIds]);
+
+  // Persist pinned order / collapsed groups. Stale ids (deleted sessions) are
+  // filtered when the lists are derived, so the raw arrays stay untouched.
+  useEffect(() => {
+    savePinnedSessionIds(pinnedSessionIds);
+  }, [pinnedSessionIds]);
+
+  useEffect(() => {
+    saveCollapsedGroups(collapsedGroups);
+  }, [collapsedGroups]);
 
   useEffect(() => {
     let stopped = false;
@@ -834,8 +890,137 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
         }
       : null);
 
-  // Build parent-child tree within the filtered set
-  const sessionTree = buildSessionTree(filteredSessions);
+  // ---- Session grouping: pinned zone + time buckets (flat, no tree) ----
+  const pinnedSet = useMemo(() => new Set(pinnedSessionIds), [pinnedSessionIds]);
+  // Pinned zone follows the stored order; ids that no longer exist are dropped.
+  const pinnedSessions = useMemo(
+    () => pinnedSessionIds
+      .map((id) => filteredSessions.find((s) => s.id === id))
+      .filter((s): s is SessionInfo => Boolean(s)),
+    [pinnedSessionIds, filteredSessions],
+  );
+  // Time buckets include pinned sessions too (double display), newest first.
+  const timeBuckets = useMemo(() => {
+    const buckets: Record<"today" | "yesterday" | "earlier", SessionInfo[]> = { today: [], yesterday: [], earlier: [] };
+    for (const s of filteredSessions) buckets[timeGroupKey(s.modified)].push(s);
+    for (const key of ["today", "yesterday", "earlier"] as const) {
+      buckets[key].sort((a, b) => b.modified.localeCompare(a.modified));
+    }
+    return buckets;
+  }, [filteredSessions]);
+
+  const togglePin = useCallback((id: string) => {
+    setPinnedSessionIds((prev) => {
+      if (prev.includes(id)) return prev.filter((x) => x !== id);
+      return [id, ...prev];
+    });
+  }, []);
+
+  const toggleGroup = useCallback((key: SessionGroupKey) => {
+    const willExpand = collapsedGroups[key]; // current collapsed → about to expand
+    const index = SESSION_GROUPS.findIndex((g) => g.key === key);
+    setCollapsedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
+    if (willExpand) {
+      // Stamp the deliberate expansion so the auto-collapse pass (see
+      // handleSessionListScroll) leaves this group alone while the reveal
+      // scroll below is still running — otherwise the just-inserted body,
+      // whose flow position sits above the viewport until the scroll lands,
+      // would be folded right back up ("clicking does nothing").
+      expandedAtRef.current[key] = performance.now();
+      requestAnimationFrame(() => {
+        const container = sessionListScrollRef.current;
+        if (!container) return;
+        const body = container.querySelector<HTMLElement>(`[data-group-body="${key}"]`);
+        if (!body) return;
+        // Target: the group's header pinned at its sticky stack slot
+        // (index * GROUP_HEADER_HEIGHT) with the expanded rows directly below
+        // it. A stuck sticky header is already "in view", so scrollIntoView
+        // would scroll at most a few pixels and the rows would stay hidden —
+        // compute the exact scroll offset instead.
+        const containerRect = container.getBoundingClientRect();
+        const bodyRect = body.getBoundingClientRect();
+        const bodyPos = bodyRect.top - containerRect.top;
+        const desired = (index + 1) * GROUP_HEADER_HEIGHT;
+        container.scrollTo({ top: container.scrollTop + bodyPos - desired, behavior: "smooth" });
+      });
+    } else {
+      // Manual collapse — drop any remaining auto-collapse exemption.
+      delete expandedAtRef.current[key];
+    }
+  }, [collapsedGroups]);
+
+  // Auto-collapse groups whose content has fully scrolled past the top of the
+  // list — scrolling down keeps earlier groups folded so the header stack stays
+  // compact, and re-expanding one scrolls back to it (see toggleGroup).
+  const handleSessionListScroll = useCallback(() => {
+    const container = sessionListScrollRef.current;
+    if (!container) return;
+    const containerTop = container.getBoundingClientRect().top;
+    const now = performance.now();
+    setCollapsedGroups((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const { key } of SESSION_GROUPS) {
+        if (next[key]) continue; // already collapsed
+        // A group the user just expanded is exempt while its reveal scroll is
+        // still settling — the body sits above the viewport until the scroll
+        // lands, and folding it then would undo the expansion.
+        if (now - (expandedAtRef.current[key] ?? -Infinity) < EXPAND_GRACE_MS) continue;
+        const body = container.querySelector<HTMLElement>(`[data-group-body="${key}"]`);
+        if (!body) continue;
+        // Fully above the visible list → fold it away.
+        if (body.getBoundingClientRect().bottom <= containerTop) {
+          next[key] = true;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, []);
+
+  const resetDrag = useCallback(() => {
+    setDragState({ dragId: null, overId: null, pos: null });
+    setDragVisualId(null);
+  }, []);
+
+  const handleDragStart = useCallback((e: React.DragEvent<HTMLDivElement>, id: string) => {
+    if (!pinnedSessionIds.includes(id)) {
+      e.preventDefault();
+      return;
+    }
+    setDragState({ dragId: id, overId: null, pos: null });
+    e.dataTransfer.effectAllowed = "move";
+    // Defer the fade so the browser's drag image is captured at full opacity.
+    requestAnimationFrame(() => setDragVisualId(id));
+  }, [pinnedSessionIds]);
+
+  const handleDragOver = useCallback((e: React.DragEvent<HTMLDivElement>, id: string) => {
+    if (!dragState.dragId || dragState.dragId === id) return;
+    // Drop targets are pinned-zone rows only (normal-zone rows are read-only).
+    if (!pinnedSessionIds.includes(id)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    const rect = e.currentTarget.getBoundingClientRect();
+    const pos = e.clientY < rect.top + rect.height / 2 ? "before" : "after";
+    setDragState((prev) => (prev.overId === id && prev.pos === pos ? prev : { ...prev, overId: id, pos }));
+  }, [dragState.dragId, pinnedSessionIds]);
+
+  const handleDrop = useCallback((e: React.DragEvent<HTMLDivElement>, targetId: string) => {
+    e.preventDefault();
+    const { dragId, pos } = dragState;
+    // Only pinned-zone targets accept the reorder.
+    if (dragId && dragId !== targetId && pos && pinnedSessionIds.includes(targetId)) {
+      setPinnedSessionIds((prev) => {
+        if (!prev.includes(dragId)) return prev;
+        const next = prev.filter((id) => id !== dragId);
+        const idx = next.indexOf(targetId);
+        if (idx === -1) return prev;
+        next.splice(pos === "before" ? idx : idx + 1, 0, dragId);
+        return next;
+      });
+    }
+    resetDrag();
+  }, [dragState, resetDrag, pinnedSessionIds]);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", overflow: "hidden" }}>
@@ -1534,7 +1719,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
       </div>
 
       {/* Session list */}
-      <div style={{ flex: explorerOpen && (selectedCwdProp || selectedCwd) ? "1 1 0" : "1 1 auto", overflowY: "auto", padding: "0", minHeight: 80 }}>
+      <div ref={sessionListScrollRef} onScroll={handleSessionListScroll} className="session-scroll" style={{ flex: explorerOpen && (selectedCwdProp || selectedCwd) ? "1 1 0" : "1 1 auto", overflowY: "auto", padding: "0", minHeight: 80 }}>
         {loading && (
           <div style={{ padding: "16px 14px", color: "var(--text-muted)", fontSize: 12 }}>
             {t("sidebar.loading")}
@@ -1550,22 +1735,133 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
             {t("sidebar.noSessions")}
           </div>
         )}
-        {sessionTree.map((node) => (
-          <SessionTreeItem
-            key={node.session.id}
-            node={node}
-            selectedSessionId={selectedSessionId}
-            runningSessionIds={runningSessionIds}
-            unreadSessionIds={unreadSessionIds}
-            onSelectSession={handleSelectSessionFromList}
-            onRenamed={loadSessions}
-            onSessionDeleted={(id) => {
-              onSessionDeleted?.(id);
-              loadSessions();
-            }}
-            depth={0}
-          />
-        ))}
+        {!loading && !error && filteredSessions.length > 0 && (
+          <div style={{ padding: "2px 4px 10px" }}>
+            {SESSION_GROUPS.map(({ key, labelKey }, index) => {
+              const collapsed = collapsedGroups[key];
+              const items = key === "pinned" ? pinnedSessions : timeBuckets[key];
+              return (
+                <Fragment key={key}>
+                  {/* Group header — stacked sticky: each header pins at
+                      index * GROUP_HEADER_HEIGHT, so scrolled-past groups
+                      keep their headers stacked on top. Must be a direct
+                      child of the scrolling content (not wrapped in the group
+                      container), otherwise sticky is bounded by the group. */}
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    data-group={key}
+                    onClick={() => toggleGroup(key)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        toggleGroup(key);
+                      }
+                    }}
+                    onMouseEnter={() => setHoveredGroup(key)}
+                    onMouseLeave={() => setHoveredGroup(null)}
+                    title={collapsed ? t("sidebar.expandGroup") : t("sidebar.collapseGroup")}
+                    aria-expanded={!collapsed}
+                    style={{
+                      position: "sticky",
+                      top: index * GROUP_HEADER_HEIGHT,
+                      zIndex: 1,
+                      height: GROUP_HEADER_HEIGHT,
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 7,
+                      cursor: "pointer",
+                      userSelect: "none",
+                      background: hoveredGroup === key ? "var(--bg-hover)" : "var(--bg-panel)",
+                      boxShadow: "0 1px 0 var(--border)",
+                      transition: "background 0.12s ease",
+                    }}
+                  >
+                    <svg
+                      width="10"
+                      height="10"
+                      viewBox="0 0 10 10"
+                      fill="none"
+                      stroke={hoveredGroup === key ? "var(--text-muted)" : "var(--text-dim)"}
+                      strokeWidth="1.8"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      style={{
+                        flexShrink: 0,
+                        transform: collapsed ? "none" : "rotate(90deg)",
+                        transition: "transform 0.15s ease, stroke 0.12s ease",
+                      }}
+                    >
+                      <polyline points="3 2 7 5 3 8" />
+                    </svg>
+                    <span
+                      style={{
+                        fontSize: 11.5,
+                        fontWeight: 700,
+                        letterSpacing: "0.04em",
+                        color: hoveredGroup === key ? "var(--text)" : "var(--text-muted)",
+                        transition: "color 0.12s ease",
+                      }}
+                    >
+                      {t(labelKey)}
+                    </span>
+                    {items.length > 0 && (
+                      <span
+                        style={{
+                          fontSize: 10.5,
+                          fontWeight: 700,
+                          lineHeight: 1,
+                          minWidth: 22,
+                          textAlign: "center",
+                          color: "var(--accent)",
+                          background: "color-mix(in srgb, var(--accent) 14%, transparent)",
+                          borderRadius: 99,
+                          padding: "1px 7px",
+                          flexShrink: 0,
+                        }}
+                      >
+                        {items.length}
+                      </span>
+                    )}
+                  </div>
+                  {!collapsed && (
+                    <div data-group-body={key} style={{ marginBottom: 4 }}>
+                      {items.length === 0 && (
+                        <div style={{ padding: "2px 12px 8px", fontSize: 11, color: "var(--text-dim)" }}>
+                          {key === "pinned" ? t("sidebar.pinnedEmpty") : t("sidebar.groupEmpty")}
+                        </div>
+                      )}
+                      {items.map((s) => (
+                        <SessionItem
+                          key={s.id}
+                          session={s}
+                          isSelected={s.id === selectedSessionId}
+                          isRunning={runningSessionIds.has(s.id)}
+                          isUnread={unreadSessionIds.has(s.id)}
+                          isPinned={pinnedSet.has(s.id)}
+                          isPinnedZone={key === "pinned"}
+                          onClick={() => handleSelectSessionFromList(s)}
+                          onRenamed={loadSessions}
+                          onSessionDeleted={(id) => {
+                            onSessionDeleted?.(id);
+                            loadSessions();
+                          }}
+                          onTogglePin={togglePin}
+                          dragging={dragVisualId === s.id}
+                          dropIndicator={dragState.overId === s.id ? dragState.pos : null}
+                          onDragStart={(e) => handleDragStart(e, s.id)}
+                          onDragOver={(e) => handleDragOver(e, s.id)}
+                          onDrop={(e) => handleDrop(e, s.id)}
+                          onDragEnd={resetDrag}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </Fragment>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* File Explorer section */}
@@ -1686,166 +1982,40 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   );
 }
 
-function SessionTreeItem({
-  node,
-  selectedSessionId,
-  runningSessionIds,
-  unreadSessionIds,
-  onSelectSession,
-  onRenamed,
-  onSessionDeleted,
-  depth,
-}: {
-  node: SessionTreeNode;
-  selectedSessionId: string | null;
-  runningSessionIds: Set<string>;
-  unreadSessionIds: Set<string>;
-  onSelectSession: (s: SessionInfo) => void;
-  onRenamed?: () => void;
-  onSessionDeleted?: (id: string) => void;
-  depth: number;
-}) {
-  const [collapsed, setCollapsed] = useState(false);
-  const hasChildren = node.children.length > 0;
-
-  return (
-    <div>
-      <div style={{ position: "relative" }}>
-        {/* Indent line for child sessions */}
-        {depth > 0 && (
-          <div style={{
-            position: "absolute",
-            left: depth * 12 + 6,
-            top: 0, bottom: 0,
-            width: 1,
-            background: "var(--border)",
-            pointerEvents: "none",
-          }} />
-        )}
-        <SessionItem
-          session={node.session}
-          isSelected={node.session.id === selectedSessionId}
-          isRunning={runningSessionIds.has(node.session.id)}
-          isUnread={unreadSessionIds.has(node.session.id)}
-          onClick={() => onSelectSession(node.session)}
-          onRenamed={onRenamed}
-          onDeleted={(id) => onSessionDeleted?.(id)}
-          depth={depth}
-          hasChildren={hasChildren}
-          collapsed={collapsed}
-          onToggleCollapse={() => setCollapsed((v) => !v)}
-        />
-      </div>
-      {hasChildren && !collapsed && (
-        <div>
-          {node.children.map((child) => (
-            <SessionTreeItem
-              key={child.session.id}
-              node={child}
-              selectedSessionId={selectedSessionId}
-              runningSessionIds={runningSessionIds}
-              unreadSessionIds={unreadSessionIds}
-              onSelectSession={onSelectSession}
-              onRenamed={onRenamed}
-              onSessionDeleted={onSessionDeleted}
-              depth={depth + 1}
-            />
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function RunningSessionIndicator() {
-  const { t } = useI18n();
-  return (
-    <span
-      title={t("sidebar.agentRunning")}
-      aria-label={t("sidebar.agentRunning")}
-      style={{
-        width: 14,
-        height: 14,
-        display: "inline-flex",
-        alignItems: "center",
-        justifyContent: "center",
-        flexShrink: 0,
-        color: "var(--accent)",
-      }}
-    >
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ display: "block" }}>
-        <g>
-          <path
-            d="M21 12a9 9 0 1 1-3.8-7.4"
-            stroke="currentColor"
-            strokeWidth="2.8"
-            strokeLinecap="round"
-          />
-          <animateTransform
-            attributeName="transform"
-            type="rotate"
-            from="0 12 12"
-            to="360 12 12"
-            dur="0.9s"
-            repeatCount="indefinite"
-          />
-        </g>
-      </svg>
-    </span>
-  );
-}
-
-function UnreadSessionIndicator() {
-  const { t } = useI18n();
-  return (
-    <span
-      title={t("sidebar.newActivity")}
-      aria-label={t("sidebar.newSessionActivity")}
-      style={{
-        width: 14,
-        height: 14,
-        display: "inline-flex",
-        alignItems: "center",
-        justifyContent: "center",
-        flexShrink: 0,
-        color: "var(--ctp-teal)",
-      }}
-    >
-      <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true" style={{ display: "block" }}>
-        <circle cx="7" cy="7" r="2.5" fill="currentColor" />
-        <circle cx="7" cy="7" r="3" stroke="currentColor" strokeWidth="1.4" opacity="0.32">
-          <animate attributeName="r" values="3;6;3" dur="1.6s" repeatCount="indefinite" />
-          <animate attributeName="opacity" values="0.32;0;0.32" dur="1.6s" repeatCount="indefinite" />
-        </circle>
-      </svg>
-    </span>
-  );
-}
-
 function SessionItem({
   session,
   isSelected,
   isRunning,
   isUnread,
+  isPinned,
+  isPinnedZone,
   onClick,
   onRenamed,
-  onDeleted,
-  depth = 0,
-  hasChildren = false,
-  collapsed = false,
-  onToggleCollapse,
+  onSessionDeleted,
+  onTogglePin,
+  dragging = false,
+  dropIndicator = null,
+  onDragStart,
+  onDragOver,
+  onDrop,
+  onDragEnd,
 }: {
   session: SessionInfo;
   isSelected: boolean;
   isRunning?: boolean;
   isUnread?: boolean;
+  isPinned: boolean;
+  isPinnedZone: boolean;
   onClick: () => void;
   onRenamed?: () => void;
-  onDeleted?: (id: string) => void;
-  depth?: number;
-  hasChildren?: boolean;
-  collapsed?: boolean;
-  onToggleCollapse?: () => void;
+  onSessionDeleted?: (id: string) => void;
+  onTogglePin: (id: string) => void;
+  dragging?: boolean;
+  dropIndicator?: "before" | "after" | null;
+  onDragStart?: (e: React.DragEvent<HTMLDivElement>) => void;
+  onDragOver?: (e: React.DragEvent<HTMLDivElement>) => void;
+  onDrop?: (e: React.DragEvent<HTMLDivElement>) => void;
+  onDragEnd?: () => void;
 }) {
   const { t } = useI18n();
   const [hovered, setHovered] = useState(false);
@@ -1856,6 +2026,12 @@ function SessionItem({
   const inputRef = useRef<HTMLInputElement>(null);
 
   const title = session.name || session.firstMessage.slice(0, 50) || session.id.slice(0, 12);
+  const branch = session.worktreeBranch;
+  const isFork = Boolean(session.parentSessionId);
+  const branchChipColor = branch ? branchColor(branch) : undefined;
+  const forkTooltip = isFork
+    ? t("sidebar.forkTooltip", { branch: branch ?? title }) + (branch ? t("sidebar.forkFromWorktree") : "")
+    : "";
 
   const startRename = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();
@@ -1885,11 +2061,11 @@ function SessionItem({
     setDeleting(true);
     try {
       await fetch(`/api/sessions/${encodeURIComponent(session.id)}`, { method: "DELETE" });
-      onDeleted?.(session.id);
+      onSessionDeleted?.(session.id);
     } catch {
       setDeleting(false);
     }
-  }, [session.id, onDeleted]);
+  }, [session.id, onSessionDeleted]);
 
   const handleDeleteClick = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();
@@ -1911,44 +2087,83 @@ function SessionItem({
   }, []);
 
   // Fixed-height outer wrapper — content swaps in place so the list never reflows
-  const ITEM_HEIGHT = 54;
+  const ITEM_HEIGHT = 44;
 
   return (
     <div
       onClick={confirmDelete || renaming ? undefined : onClick}
+      onDoubleClick={confirmDelete || renaming ? undefined : startRename}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => { setHovered(false); }}
+      draggable={isPinnedZone}
+      onDragStart={onDragStart}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
+      onDragEnd={onDragEnd}
+      aria-label={isUnread ? t("sidebar.newActivity") : undefined}
       style={{
+        position: "relative",
         height: ITEM_HEIGHT,
         display: "flex",
         alignItems: "center",
-        paddingLeft: depth > 0 ? depth * 12 + 14 : 14,
-        paddingRight: 8,
+        paddingLeft: 10,
+        paddingRight: 4,
         cursor: confirmDelete || renaming ? "default" : "pointer",
         background: confirmDelete
           ? "color-mix(in srgb, var(--ctp-red) 8%, transparent)"
-          : isSelected ? "var(--bg-selected)" : hovered ? "var(--bg-hover)" : "transparent",
-        borderLeft: confirmDelete
-          ? "2px solid var(--ctp-red)"
-          : isSelected ? "2px solid var(--accent)" : "2px solid transparent",
-        transition: "background 0.1s",
-        opacity: deleting ? 0.5 : 1,
-        gap: 6,
+          : isSelected
+            ? "color-mix(in srgb, var(--accent) 10%, var(--bg))"
+            : hovered ? "var(--bg-hover)" : "transparent",
+        transition: "background 0.1s, opacity 0.15s",
+        opacity: deleting || dragging ? 0.45 : 1,
+        gap: 10,
         overflow: "hidden",
       }}
     >
+      {/* 会话灯：未读绿色静态 / 运行中 accent 点状流动 / 已读无 */}
+      {(confirmDelete || isRunning || isUnread) && (
+        <div
+          className={isRunning ? "session-line-dots" : undefined}
+          style={{
+            position: "absolute",
+            left: 0,
+            top: 0,
+            bottom: 0,
+            width: 3,
+            background: confirmDelete
+              ? "var(--ctp-red)"
+              : isRunning ? undefined : "var(--ctp-green)",
+            pointerEvents: "none",
+          }}
+        />
+      )}
+      {dropIndicator && (
+        <div
+          style={{
+            position: "absolute",
+            left: 6,
+            right: 6,
+            height: 2,
+            borderRadius: 1,
+            background: "var(--accent)",
+            boxShadow: "0 0 6px color-mix(in srgb, var(--accent) 45%, transparent)",
+            pointerEvents: "none",
+            ...(dropIndicator === "before" ? { top: 0 } : { bottom: 0 }),
+          }}
+        />
+      )}
       {confirmDelete ? (
         /* ── Delete confirmation: same height, two flat buttons ── */
         <>
           <div style={{ flex: 1, minWidth: 0, fontSize: 12, color: "var(--text)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
             {t("sidebar.deleteSession", { title: title.slice(0, 22) + (title.length > 22 ? "…" : "") })}
           </div>
-          <div style={{ display: "flex", gap: 5, flexShrink: 0 }}>
+          <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
             <button
               onClick={handleDeleteConfirm}
               style={{
-                display: "flex", alignItems: "center", justifyContent: "center", gap: 4,
-                height: 30, padding: "0 11px",
+                display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
+                height: 32, padding: "0 12px",
                 background: "var(--ctp-red)", border: "none",
                 borderRadius: 6, color: "var(--text-on-accent)",
                 cursor: "pointer", fontSize: 12, fontWeight: 600,
@@ -1967,7 +2182,7 @@ function SessionItem({
               onClick={handleDeleteCancel}
               style={{
                 display: "flex", alignItems: "center", justifyContent: "center",
-                height: 30, padding: "0 11px",
+                height: 32, padding: "0 12px",
                 background: "var(--bg)", border: "1px solid var(--border)",
                 borderRadius: 6, color: "var(--text-muted)",
                 cursor: "pointer", fontSize: 12, fontWeight: 500,
@@ -2003,141 +2218,206 @@ function SessionItem({
           }}
         />
       ) : (
-        /* ── Normal view ── */
+        /* ── Normal view: two-line row (title + branch chip), flat no tree ── */
         <>
-          {/* Fork indicator for child sessions */}
-          {depth > 0 && (
-            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="var(--text-dim)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
-              <line x1="6" y1="3" x2="6" y2="15" />
-              <circle cx="18" cy="6" r="3" />
-              <circle cx="6" cy="18" r="3" />
-              <path d="M18 9a9 9 0 0 1-9 9" />
-            </svg>
-          )}
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 5,
-                minWidth: 0,
-                fontSize: 12,
-                fontWeight: isSelected ? 500 : 400,
-                lineHeight: 1.4,
-                color: "var(--text)",
-              }}
-              title={title}
-            >
-              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>
+          <div style={{ flex: 1, minWidth: 0, paddingRight: 8 }}>
+            {/* Line 1: title + running/unread indicators */}
+            <div style={{ display: "flex", alignItems: "center", gap: 5, minWidth: 0 }}>
+              <span
+                title={title}
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  fontSize: 12,
+                  fontWeight: isSelected ? 600 : 500,
+                  lineHeight: 1.35,
+                  color: "var(--text)",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                }}
+              >
                 {title}
               </span>
             </div>
-            <div style={{ marginTop: 2, display: "flex", alignItems: "center", gap: 8, color: "var(--text-dim)", fontSize: 11, minWidth: 0 }}>
-              {isRunning ? (
-                <RunningSessionIndicator />
-              ) : isUnread ? (
-                <UnreadSessionIndicator />
-              ) : (
-                <span title={session.modified}>{formatRelativeTime(session.modified)}</span>
-              )}
-              <span>{t("sidebar.messagesCount", { count: session.messageCount })}</span>
-              {session.worktreeBranch && (
+            {/* Line 2: branch chip */}
+            <div style={{ marginTop: 1, display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+              {branch && branchChipColor && (
                 <span
-                  title={`Worktree: ${session.cwd}`}
-                  style={{ display: "flex", alignItems: "center", gap: 3, color: "var(--accent)", minWidth: 0, overflow: "hidden" }}
+                  title={branch}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 4,
+                    maxWidth: 180,
+                    minWidth: 0,
+                    flexShrink: 1,
+                    fontFamily: "var(--font-mono)",
+                    fontSize: 10,
+                    lineHeight: 1.4,
+                    color: `color-mix(in srgb, ${branchChipColor} var(--chip-text-strength, 100%), var(--text))`,
+                    background: `color-mix(in srgb, ${branchChipColor} var(--chip-bg-alpha, 12%), transparent)`,
+                    borderRadius: 99,
+                    padding: "1.5px 8px 1.5px 6px",
+                    whiteSpace: "nowrap",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                  }}
                 >
-                  <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, opacity: 0.85 }}>
                     <line x1="6" y1="3" x2="6" y2="15" />
                     <circle cx="18" cy="6" r="3" />
                     <circle cx="6" cy="18" r="3" />
                     <path d="M18 9a9 9 0 0 1-9 9" />
                   </svg>
-                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{session.worktreeBranch}</span>
+                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{branch}</span>
                 </span>
               )}
             </div>
           </div>
 
-          {/* Collapse toggle — always visible when has children */}
-          {hasChildren && (
+          {/* Right action cluster — a glass panel (blurred backdrop) covers all
+              four buttons on row hover, so the row text behind never bleeds
+              through. Pinned pin stays visible; everything else fades in on
+              hover. Hidden buttons: visibility:hidden + pointerEvents:none.
+              Order left→right: rename · delete · fork · pin. */}
+          <div
+            style={{
+              position: "absolute",
+              right: 4,
+              top: "50%",
+              transform: "translateY(-50%)",
+              display: "flex",
+              alignItems: "center",
+              gap: 4,
+              flexShrink: 0,
+              padding: "4px 5px",
+              borderRadius: 9,
+              background: hovered
+                ? "linear-gradient(180deg, rgba(255,255,255,.06), rgba(255,255,255,.015))"
+                : "transparent",
+              backdropFilter: hovered ? "blur(4px) saturate(1.5)" : "none",
+              WebkitBackdropFilter: hovered ? "blur(4px) saturate(1.5)" : "none",
+              border: hovered
+                ? "1px solid rgba(255,255,255,.12)"
+                : "1px solid transparent",
+              boxShadow: hovered
+                ? "inset 0 1px 0 rgba(255,255,255,.1), 0 2px 8px rgba(0,0,0,.28)"
+                : "none",
+              transition: "background 0.15s, border-color 0.15s, box-shadow 0.15s",
+            }}
+          >
             <button
-              onClick={(e) => { e.stopPropagation(); onToggleCollapse?.(); }}
-              title={collapsed ? "Expand forks" : "Collapse forks"}
+              onClick={startRename}
+              title={t("sidebar.rename")}
               style={{
                 display: "flex", alignItems: "center", justifyContent: "center",
-                width: 20, height: 20, padding: 0, flexShrink: 0,
-                background: "none", border: "none",
-                color: "var(--text-dim)", cursor: "pointer",
-                transform: collapsed ? "rotate(-90deg)" : "none",
-                transition: "transform 0.15s",
+                width: 26, height: 26, padding: 0, flexShrink: 0,
+                background: "none", border: "none", borderRadius: 6,
+                color: "var(--accent)", cursor: "pointer",
+                opacity: hovered ? 1 : 0,
+                visibility: hovered ? "visible" : "hidden",
+                pointerEvents: hovered ? "auto" : "none",
+                transition: "opacity 0.12s, visibility 0s linear 0.12s, background 0.12s, color 0.12s",
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.background = "var(--bg-selected)";
+                e.currentTarget.style.color = "color-mix(in srgb, var(--accent) 80%, var(--text))";
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.background = "none";
+                e.currentTarget.style.color = "var(--accent)";
               }}
             >
-              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                <polyline points="2 3.5 5 6.5 8 3.5" />
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
               </svg>
             </button>
-          )}
-
-          {/* Action buttons — shown on hover */}
-          {hovered && (
-            <div style={{ display: "flex", gap: 4, flexShrink: 0 }}>
-              <button
-                onClick={startRename}
-                title={t("sidebar.rename")}
+            <button
+              onClick={handleDeleteClick}
+              title={t("sidebar.deleteWithShiftClick")}
+              style={{
+                display: "flex", alignItems: "center", justifyContent: "center",
+                width: 26, height: 26, padding: 0, flexShrink: 0,
+                background: "none", border: "none", borderRadius: 6,
+                color: "var(--ctp-red)", cursor: "pointer",
+                opacity: hovered ? 1 : 0,
+                visibility: hovered ? "visible" : "hidden",
+                pointerEvents: hovered ? "auto" : "none",
+                transition: "opacity 0.12s, visibility 0s linear 0.12s, background 0.12s, color 0.12s",
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.background = "color-mix(in srgb, var(--ctp-red) 18%, transparent)";
+                e.currentTarget.style.color = "color-mix(in srgb, var(--ctp-red) 85%, var(--text))";
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.background = "none";
+                e.currentTarget.style.color = "var(--ctp-red)";
+              }}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <polyline points="3 6 5 6 21 6" />
+                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                <path d="M10 11v6M14 11v6" />
+                <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+              </svg>
+            </button>
+            {isFork && (
+              <span
+                title={forkTooltip}
                 style={{
-                  display: "flex", alignItems: "center", justifyContent: "center",
-                  width: 32, height: 32, padding: 0,
-                  background: "var(--bg-hover)", border: "1px solid var(--border)",
-                  borderRadius: 7, color: "var(--text-muted)",
-                  cursor: "pointer", flexShrink: 0,
-                  transition: "background 0.12s, color 0.12s, border-color 0.12s",
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.background = "var(--bg-selected)";
-                  e.currentTarget.style.color = "var(--accent)";
-                  e.currentTarget.style.borderColor = "color-mix(in srgb, var(--ctp-blue) 35%, transparent)";
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.background = "var(--bg-hover)";
-                  e.currentTarget.style.color = "var(--text-muted)";
-                  e.currentTarget.style.borderColor = "var(--border)";
+                  width: 22,
+                  height: 22,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
+                  order: hovered ? -1 : 0,
+                  color: hovered ? "var(--ctp-teal)" : "color-mix(in srgb, var(--ctp-teal) 82%, var(--text))",
+                  cursor: "help",
+                  opacity: hovered ? 1 : 0.85,
+                  transition: "opacity 0.12s, color 0.12s",
                 }}
               >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                  <path d="M5 5.372v.878c0 .414.336.75.75.75h4.5a.75.75 0 0 0 .75-.75v-.878a2.25 2.25 0 1 1 1.5 0v.878a2.25 2.25 0 0 1-2.25 2.25h-1.5v2.128a2.251 2.251 0 1 1-1.5 0V8.5h-1.5A2.25 2.25 0 0 1 3.5 6.25v-.878a2.25 2.25 0 1 1 1.5 0ZM5 3.25a.75.75 0 1 0-1.5 0 .75.75 0 0 0 1.5 0Zm6.75.75a.75.75 0 1 0 0-1.5.75.75 0 0 0 0 1.5Zm-3 8.75a.75.75 0 1 0-1.5 0 .75.75 0 0 0 1.5 0Z" />
                 </svg>
-              </button>
-              <button
-                onClick={handleDeleteClick}
-                title={t("sidebar.deleteWithShiftClick")}
-                style={{
-                  display: "flex", alignItems: "center", justifyContent: "center",
-                  width: 32, height: 32, padding: 0,
-                  background: "var(--bg-hover)", border: "1px solid var(--border)",
-                  borderRadius: 7, color: "var(--text-muted)",
-                  cursor: "pointer", flexShrink: 0,
-                  transition: "background 0.12s, color 0.12s, border-color 0.12s",
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.background = "color-mix(in srgb, var(--ctp-red) 10%, transparent)";
-                  e.currentTarget.style.color = "var(--ctp-red)";
-                  e.currentTarget.style.borderColor = "color-mix(in srgb, var(--ctp-red) 35%, transparent)";
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.background = "var(--bg-hover)";
-                  e.currentTarget.style.color = "var(--text-muted)";
-                  e.currentTarget.style.borderColor = "var(--border)";
-                }}
+              </span>
+            )}
+            <button
+              onClick={(e) => { e.stopPropagation(); onTogglePin(session.id); }}
+              title={isPinned ? t("sidebar.unpin") : t("sidebar.pin")}
+              aria-label={isPinned ? t("sidebar.unpin") : t("sidebar.pin")}
+              style={{
+                display: "flex", alignItems: "center", justifyContent: "center",
+                width: 28, height: 28, padding: 0, flexShrink: 0,
+                background: "none", border: "none", borderRadius: 7,
+                color: isPinned ? "var(--ctp-yellow)" : "color-mix(in srgb, var(--ctp-yellow) 78%, var(--text-dim))",
+                cursor: "pointer",
+                opacity: isPinned || hovered ? 1 : 0,
+                visibility: isPinned || hovered ? "visible" : "hidden",
+                transition: "opacity 0.12s, visibility 0s linear 0.12s, background 0.12s, color 0.12s",
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.background = "var(--bg-selected)";
+                e.currentTarget.style.color = "var(--ctp-yellow)";
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.background = "none";
+                e.currentTarget.style.color = isPinned ? "var(--ctp-yellow)" : "color-mix(in srgb, var(--ctp-yellow) 78%, var(--text-dim))";
+              }}
+            >
+              <svg
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="currentColor"
+                aria-hidden="true"
               >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <polyline points="3 6 5 6 21 6" />
-                  <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
-                  <path d="M10 11v6M14 11v6" />
-                  <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
-                </svg>
-              </button>
-            </div>
-          )}
+                <path d="M16 12V4h1a1 1 0 0 0 0-2H7a1 1 0 0 0 0 2h1v8l-2 4v1h5v5l1 1 1-1v-5h5v-1l-2-4z" />
+              </svg>
+            </button>
+          </div>
         </>
       )}
     </div>

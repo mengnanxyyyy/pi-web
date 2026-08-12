@@ -41,7 +41,10 @@ async function loadAllSessions(): Promise<SessionInfo[]> {
       firstMessage: s.firstMessage || "(no messages)",
       parentSessionId: s.parentSessionPath ? pathToId.get(sessionPathKey(s.parentSessionPath)) : undefined,
       projectRoot: project?.projectRoot ?? s.cwd,
-      ...(project?.isWorktree && project.branch ? { worktreeBranch: project.branch } : {}),
+      // Branch chip for ANY git session (main checkout included) — not just
+      // worktrees. `project.branch` is the current HEAD of the session's cwd
+      // (null for non-git dirs / detached HEAD).
+      ...(project?.branch ? { worktreeBranch: project.branch } : {}),
     };
   });
 }

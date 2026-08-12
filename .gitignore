@@ -43,3 +43,6 @@ next-env.d.ts
 # local package tarballs
 *.tgz
 /dist/
+
+# UI design prototypes / layout experiments (not part of the app)
+docs/ui-prototypes/
