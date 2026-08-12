@@ -81,6 +81,11 @@
   --bg-subtle: color-mix(in srgb, var(--ctp-surface0) 52%, transparent);
   --text-on-accent: var(--ctp-base);
 
+  /* 会话列表分支 chip（浅色主题）：把 branch-color.ts 的 Frappe 色值向正文色混暗，
+     保证黄色/绿色等在浅底上的可读性（不改色值本身，只调强度与底色透明度） */
+  --chip-text-strength: 60%;
+  --chip-bg-alpha: 16%;
+
   /* =========================================
      独立阅读区变量 (Markdown) — MPE 风格
      彩虹标题 + 红加粗/黄斜体 + 蓝链接 + 紫引用，展示型配色
@@ -165,6 +170,10 @@ html.dark {
   --bg-subtle: color-mix(in srgb, var(--ctp-surface0) 42%, transparent);
   --text-on-accent: var(--ctp-base);
 
+  /* 会话列表分支 chip（深色主题）：直接用原色值，底色微透明 */
+  --chip-text-strength: 100%;
+  --chip-bg-alpha: 12%;
+
   /* =========================================
      独立阅读区变量 (Markdown) — MPE 风格 (Mocha)
      与 MPE 预览完全一致：彩虹标题/红粗黄斜/紫引用蓝链
@@ -239,7 +248,9 @@ body { display: flex; flex-direction: column; }
 ::-webkit-scrollbar { width: 4px; height: 4px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: var(--ctp-surface2); border-radius: 2px; }
-::-webkit-scrollbar-thumb:hover { background: var(--ctp-overlay0); }
+::-webkit-scrollbar-thumb:hover { background: var(--ctp-overlay1); }
+/* 侧边栏会话列表：Firefox 下与主题一致的细滚动条（Chromium 走上方全局 webkit 规则） */
+.session-scroll { scrollbar-width: thin; scrollbar-color: var(--ctp-surface2) transparent; }
 
 :root {
   --font-mono: var(--font-noto-mono), 'JetBrains Mono', 'Fira Code', 'Consolas', ui-monospace, 'PingFang SC', 'Microsoft YaHei', monospace;

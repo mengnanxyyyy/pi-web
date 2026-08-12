@@ -547,6 +547,8 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadSummary, setUploadSummary] = useState<UploadSummary | null>(null);
   const [pendingConflict, setPendingConflict] = useState<PendingConflict | null>(null);
+  const [pathCopied, setPathCopied] = useState(false);
+  const pathCopiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prevCwdRef = useRef<string | null>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
   const refreshToken = `${refreshKey ?? 0}:${treeRefreshKey}`;
@@ -764,6 +766,41 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
 
   const showUploadFeedback = uploadBusy || pendingConflict !== null || uploadError !== null || uploadSummary !== null;
 
+  // Double-click on the sticky cwd bar copies the full path to the clipboard
+  // (navigator.clipboard with an execCommand fallback for older engines).
+  const copyCwd = useCallback(async () => {
+    let ok = false;
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(cwd);
+        ok = true;
+      }
+    } catch {
+      ok = false;
+    }
+    if (!ok && typeof document !== "undefined") {
+      try {
+        const textarea = document.createElement("textarea");
+        textarea.value = cwd;
+        textarea.style.position = "fixed";
+        textarea.style.opacity = "0";
+        document.body.appendChild(textarea);
+        textarea.select();
+        ok = document.execCommand("copy");
+        document.body.removeChild(textarea);
+      } catch {
+        ok = false;
+      }
+    }
+    setPathCopied(true);
+    if (pathCopiedTimerRef.current) clearTimeout(pathCopiedTimerRef.current);
+    pathCopiedTimerRef.current = setTimeout(() => setPathCopied(false), 1200);
+  }, [cwd]);
+
+  useEffect(() => () => {
+    if (pathCopiedTimerRef.current) clearTimeout(pathCopiedTimerRef.current);
+  }, []);
+
   const addUploadedFilesToChat = useCallback(() => {
     if (!uploadSummary || uploadSummary.uploaded.length === 0) return;
     onAtMentions?.(
@@ -774,9 +811,11 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   return (
     <div style={{ minHeight: "100%" }}>
       <input ref={uploadInputRef} type="file" multiple hidden onChange={handleUploadInput} />
-      {/* Current directory — sticky so it stays visible while scrolling the tree */}
+      {/* Current directory — sticky so it stays visible while scrolling the tree.
+          Double-click copies the full path to the clipboard. */}
       <div
-        title={cwd}
+        title={pathCopied ? `${t("files.pathCopied")} ✓` : `${cwd} · ${t("files.copyPath")}`}
+        onDoubleClick={() => void copyCwd()}
         style={{
           position: "sticky",
           top: 0,
@@ -786,15 +825,18 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
           gap: 6,
           padding: "5px 10px",
           borderBottom: "1px solid var(--border)",
-          background: "var(--bg-panel)",
+          background: pathCopied ? "color-mix(in srgb, var(--ctp-green) 8%, var(--bg-panel))" : "var(--bg-panel)",
+          cursor: "copy",
+          userSelect: "none",
+          transition: "background 0.15s ease",
         }}
       >
-        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="var(--text-dim)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }} aria-hidden="true">
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke={pathCopied ? "var(--ctp-green)" : "var(--text-dim)"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }} aria-hidden="true">
           <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z" />
         </svg>
         <PathLabel
-          text={cwd}
-          style={{ flex: 1, fontFamily: "var(--font-mono)", fontSize: 10.5, color: "var(--text-muted)" }}
+          text={pathCopied ? `${t("files.pathCopied")} ✓` : cwd}
+          style={{ flex: 1, fontFamily: "var(--font-mono)", fontSize: 11, color: pathCopied ? "var(--ctp-green)" : "var(--text-muted)", transition: "color 0.15s ease" }}
         />
       </div>
       {showUploadFeedback && (
