@@ -899,15 +899,20 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
       .filter((s): s is SessionInfo => Boolean(s)),
     [pinnedSessionIds, filteredSessions],
   );
-  // Time buckets include pinned sessions too (double display), newest first.
+  // Time buckets EXCLUDE pinned sessions — pinned ones live only in the
+  // pinned zone; unpinning drops them back into their time bucket by their
+  // last-modified time. Newest first.
   const timeBuckets = useMemo(() => {
     const buckets: Record<"today" | "yesterday" | "earlier", SessionInfo[]> = { today: [], yesterday: [], earlier: [] };
-    for (const s of filteredSessions) buckets[timeGroupKey(s.modified)].push(s);
+    for (const s of filteredSessions) {
+      if (pinnedSet.has(s.id)) continue;
+      buckets[timeGroupKey(s.modified)].push(s);
+    }
     for (const key of ["today", "yesterday", "earlier"] as const) {
       buckets[key].sort((a, b) => b.modified.localeCompare(a.modified));
     }
     return buckets;
-  }, [filteredSessions]);
+  }, [filteredSessions, pinnedSet]);
 
   const togglePin = useCallback((id: string) => {
     setPinnedSessionIds((prev) => {
