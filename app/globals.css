@@ -252,6 +252,16 @@ body { display: flex; flex-direction: column; }
 /* 侧边栏会话列表：Firefox 下与主题一致的细滚动条（Chromium 走上方全局 webkit 规则） */
 .session-scroll { scrollbar-width: thin; scrollbar-color: var(--ctp-surface2) transparent; }
 
+/* 会话列表左侧“会话灯”：运行中 = accent 雨点下落（亮段自上而下滚动） */
+@keyframes session-line-dots {
+  from { background-position: 0 -14px; }
+  to { background-position: 0 0; }
+}
+.session-line-dots {
+  background-image: repeating-linear-gradient(180deg, var(--accent) 0 3px, transparent 3px 14px);
+  animation: session-line-dots 0.45s linear infinite;
+}
+
 :root {
   --font-mono: var(--font-noto-mono), 'JetBrains Mono', 'Fira Code', 'Consolas', ui-monospace, 'PingFang SC', 'Microsoft YaHei', monospace;
 }

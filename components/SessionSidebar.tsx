@@ -1902,71 +1902,6 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   );
 }
 
-function RunningSessionIndicator() {
-  const { t } = useI18n();
-  return (
-    <span
-      title={t("sidebar.agentRunning")}
-      aria-label={t("sidebar.agentRunning")}
-      style={{
-        width: 14,
-        height: 14,
-        display: "inline-flex",
-        alignItems: "center",
-        justifyContent: "center",
-        flexShrink: 0,
-        color: "var(--accent)",
-      }}
-    >
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ display: "block" }}>
-        <g>
-          <path
-            d="M21 12a9 9 0 1 1-3.8-7.4"
-            stroke="currentColor"
-            strokeWidth="2.8"
-            strokeLinecap="round"
-          />
-          <animateTransform
-            attributeName="transform"
-            type="rotate"
-            from="0 12 12"
-            to="360 12 12"
-            dur="0.9s"
-            repeatCount="indefinite"
-          />
-        </g>
-      </svg>
-    </span>
-  );
-}
-
-function UnreadSessionIndicator() {
-  const { t } = useI18n();
-  return (
-    <span
-      title={t("sidebar.newActivity")}
-      aria-label={t("sidebar.newSessionActivity")}
-      style={{
-        width: 14,
-        height: 14,
-        display: "inline-flex",
-        alignItems: "center",
-        justifyContent: "center",
-        flexShrink: 0,
-        color: "var(--ctp-teal)",
-      }}
-    >
-      <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true" style={{ display: "block" }}>
-        <circle cx="7" cy="7" r="2.5" fill="currentColor" />
-        <circle cx="7" cy="7" r="3" stroke="currentColor" strokeWidth="1.4" opacity="0.32">
-          <animate attributeName="r" values="3;6;3" dur="1.6s" repeatCount="indefinite" />
-          <animate attributeName="opacity" values="0.32;0;0.32" dur="1.6s" repeatCount="indefinite" />
-        </circle>
-      </svg>
-    </span>
-  );
-}
-
 function SessionItem({
   session,
   isSelected,
@@ -2085,6 +2020,7 @@ function SessionItem({
       onDragOver={onDragOver}
       onDrop={onDrop}
       onDragEnd={onDragEnd}
+      aria-label={isUnread ? t("sidebar.newActivity") : undefined}
       style={{
         position: "relative",
         height: ITEM_HEIGHT,
@@ -2095,16 +2031,32 @@ function SessionItem({
         cursor: confirmDelete || renaming ? "default" : "pointer",
         background: confirmDelete
           ? "color-mix(in srgb, var(--ctp-red) 8%, transparent)"
-          : isSelected ? "var(--bg-selected)" : hovered ? "var(--bg-hover)" : "transparent",
-        borderLeft: confirmDelete
-          ? "3px solid var(--ctp-red)"
-          : isSelected ? "3px solid var(--accent)" : "3px solid transparent",
+          : isSelected
+            ? "color-mix(in srgb, var(--accent) 10%, var(--bg))"
+            : hovered ? "var(--bg-hover)" : "transparent",
         transition: "background 0.1s, opacity 0.15s",
         opacity: deleting || dragging ? 0.45 : 1,
         gap: 10,
         overflow: "hidden",
       }}
     >
+      {/* 会话灯：未读绿色静态 / 运行中 accent 点状流动 / 已读无 */}
+      {(confirmDelete || isRunning || isUnread) && (
+        <div
+          className={isRunning ? "session-line-dots" : undefined}
+          style={{
+            position: "absolute",
+            left: 0,
+            top: 0,
+            bottom: 0,
+            width: 3,
+            background: confirmDelete
+              ? "var(--ctp-red)"
+              : isRunning ? undefined : "var(--ctp-green)",
+            pointerEvents: "none",
+          }}
+        />
+      )}
       {dropIndicator && (
         <div
           style={{
@@ -2197,7 +2149,7 @@ function SessionItem({
                   flex: 1,
                   minWidth: 0,
                   fontSize: 12,
-                  fontWeight: 500,
+                  fontWeight: isSelected ? 600 : 500,
                   lineHeight: 1.35,
                   color: "var(--text)",
                   overflow: "hidden",
@@ -2207,10 +2159,8 @@ function SessionItem({
               >
                 {title}
               </span>
-              {isRunning && <RunningSessionIndicator />}
-              {!isRunning && isUnread && <UnreadSessionIndicator />}
             </div>
-            {/* Line 2: branch chip + message count */}
+            {/* Line 2: branch chip */}
             <div style={{ marginTop: 1, display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
               {branch && branchChipColor && (
                 <span
