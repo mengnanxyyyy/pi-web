@@ -86,6 +86,7 @@ pi-web-xyy --no-open -p 7001                # 6. 重启实例
 - **模型配置**：Models 面板读写 pi agent 目录下的 `models.json`。
 - **文件访问**：文件浏览/预览限定在所选项目目录与会话中出现的工作目录。
 - **Fork vs 分支**：Fork 创建新的 `.jsonl` 文件；"从此处编辑"在同一会话文件内新建分支。
+- **下游会话右键菜单 Hook**（上游 0.8.8）：Electron 等下游集成可监听 `pi-web:session-row-contextmenu` 浏览器事件并同步 `preventDefault()` 接管会话行右键菜单，事件 `detail` 含 `{ id, path, cwd, name, clientX, clientY, refresh }`。
 - **现有 systemd 服务**：本机 `pi-web-xyy.service`（指向源码目录 `/home/<USER>/app/github/pi-web`，端口 7000）**禁止停止、禁止修改**；本包的开发者实例使用其他端口（如 7001）。Ubuntu 24.04 注册 systemd 开机自启的示例见 [docs/systemd.md](./docs/systemd.md)。
 
 ## 开发
