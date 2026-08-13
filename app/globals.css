@@ -278,6 +278,7 @@ body { display: flex; flex-direction: column; }
 .session-line-dots {
   background-image: repeating-linear-gradient(180deg, var(--accent) 0 3px, transparent 3px 14px);
   animation: session-line-dots 0.45s linear infinite;
+}
 
 ::-webkit-scrollbar-track {
   background: transparent;
