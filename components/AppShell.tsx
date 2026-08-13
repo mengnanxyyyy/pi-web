@@ -125,6 +125,10 @@ export function AppShell() {
   const [projectTrustDialogOpen, setProjectTrustDialogOpen] = useState(false);
   const [projectTrustBusy, setProjectTrustBusy] = useState(false);
   const [projectTrustError, setProjectTrustError] = useState<string | null>(null);
+  // Path the trust state was actually read from — falls back to the inferred
+  // project root when the session's own cwd directory no longer exists
+  // (deleted worktree), so ghost sessions still get a meaningful trust check.
+  const [trustCheckCwd, setTrustCheckCwd] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [rightPanelOpen, setRightPanelOpen] = useState(false);
   const [mobileToolbarMoreOpen, setMobileToolbarMoreOpen] = useState(false);
@@ -1007,33 +1011,53 @@ export function AppShell() {
     setProjectTrust(null);
     setProjectTrustDialogOpen(false);
     setProjectTrustError(null);
+    setTrustCheckCwd(null);
     if (!projectTrustCwd) return;
 
     const controller = new AbortController();
-    fetch(`/api/project-trust?cwd=${encodeURIComponent(projectTrustCwd)}`, {
-      signal: controller.signal,
-    })
-      .then(async (response) => {
-        const data = await response.json() as ProjectTrustStatus & { error?: string };
-        if (!response.ok || data.error) throw new Error(data.error ?? `HTTP ${response.status}`);
-        setProjectTrust(data);
+    const loadTrust = (cwd: string) =>
+      fetch(`/api/project-trust?cwd=${encodeURIComponent(cwd)}`, {
+        signal: controller.signal,
       })
-      .catch((error) => {
-        if (error instanceof DOMException && error.name === "AbortError") return;
-        console.error("Failed to load project trust:", error);
-      });
+        .then(async (response) => {
+          const data = await response.json() as ProjectTrustStatus & { error?: string };
+          if (!response.ok || data.error) throw new Error(data.error ?? `HTTP ${response.status}`);
+          setTrustCheckCwd(cwd);
+          setProjectTrust(data);
+        });
+
+    loadTrust(projectTrustCwd).catch((error) => {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      // A session whose cwd directory was removed (deleted worktree) can't be
+      // trust-checked at its stale path; fall back to the inferred project root
+      // that session grouping already resolved it to.
+      const fallback = selectedSession?.projectRoot;
+      if (
+        fallback
+        && fallback !== projectTrustCwd
+        && String((error as Error)?.message).includes("Directory does not exist")
+      ) {
+        loadTrust(fallback).catch((fallbackError) => {
+          if (fallbackError instanceof DOMException && fallbackError.name === "AbortError") return;
+          console.error("Failed to load project trust:", fallbackError);
+        });
+        return;
+      }
+      console.error("Failed to load project trust:", error);
+    });
     return () => controller.abort();
-  }, [projectTrustCwd]);
+  }, [projectTrustCwd, selectedSession?.projectRoot]);
 
   const handleTrustProject = useCallback(async () => {
-    if (!projectTrustCwd || projectTrustBusy) return;
+    const cwd = trustCheckCwd ?? projectTrustCwd;
+    if (!cwd || projectTrustBusy) return;
     setProjectTrustBusy(true);
     setProjectTrustError(null);
     try {
       const response = await fetch("/api/project-trust", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cwd: projectTrustCwd }),
+        body: JSON.stringify({ cwd }),
       });
       const data = await response.json() as ProjectTrustStatus & { error?: string };
       if (!response.ok || data.error) throw new Error(data.error ?? `HTTP ${response.status}`);
@@ -1046,7 +1070,7 @@ export function AppShell() {
     } finally {
       setProjectTrustBusy(false);
     }
-  }, [projectTrustBusy, projectTrustCwd]);
+  }, [projectTrustBusy, projectTrustCwd, trustCheckCwd]);
 
   const activeFileTab = fileTabs.find((tab) => tab.id === activeFileTabId) ?? null;
   const activeCwdName = activeCwd ? getFileName(activeCwd) || activeCwd : null;
