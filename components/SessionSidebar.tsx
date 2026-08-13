@@ -2436,12 +2436,10 @@ function SessionItem({
             </div>
           </div>
 
-          {/* Right action cluster — a glass panel (blurred backdrop) covers all
-              four buttons on row hover, so the row text behind never bleeds
-              through. Pinned pin stays visible; everything else fades in on
-              hover. Hidden buttons: visibility:hidden + pointerEvents:none.
-              Order left→right: rename · delete · fork · pin. Transient
-              sessions get no disk-backed actions at all. */}
+          {/* Right action cluster — a glass panel (blurred backdrop) covers the
+              four buttons while the row is hovered and the session is not
+              transient. Mounted only on hover: rename · delete · fork · pin.
+              Transient sessions get no disk-backed actions at all. */}
           {hovered && !session.transient && (
           <div
             style={{

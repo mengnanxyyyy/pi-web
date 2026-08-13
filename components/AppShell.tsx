@@ -2653,14 +2653,16 @@ export function AppShell() {
         </div>
       </div>
     </div>
-    {rightPanelView === "preview" && (
+    {rightPanelOpen && rightPanelView === "preview" && (
       <div
         style={{
           position: "fixed",
           top: 0,
           right: 0,
           bottom: 0,
-          width: "var(--right-panel-width)",
+          ...(isMobile
+            ? { left: 0 }
+            : { width: rightPanelResizer.width }),
           zIndex: 250,
           display: "flex",
           flexDirection: "column",

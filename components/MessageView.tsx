@@ -446,7 +446,7 @@ function UserMessageView({ message, cwd, onOpenFile, onOpenHtmlPreview, entryId,
                 )}
               </div>
               {expanded && (
-                <MarkdownBody className="markdown-user-message" cwd={cwd} onOpenFile={onOpenFile} previewKey={entryId ? `${entryId}:0` : undefined} onOpenHtmlPreview={onOpenHtmlPreview}>{content}</MarkdownBody>
+                <SafeMarkdownBody className="markdown-user-message" cwd={cwd} onOpenFile={onOpenFile} previewKey={entryId ? `${entryId}:0` : undefined} onOpenHtmlPreview={onOpenHtmlPreview}>{content}</SafeMarkdownBody>
               )}
             </div>
           ) : (
