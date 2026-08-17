@@ -1,0 +1,7 @@
+#!/bin/sh
+# Pre-commit hook: block commits carrying impeccable live artifacts.
+# Installed from scripts/check-live-clean.mjs via scripts/install-hooks.sh
+# (or manually: cp scripts/pre-commit .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit)
+
+root="$(git rev-parse --show-toplevel 2>/dev/null || echo .)"
+node "$root/scripts/check-live-clean.mjs" || exit 1
