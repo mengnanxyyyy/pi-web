@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { catppuccinMermaidConfig, catppuccinPrismTheme } from "@/lib/catppuccin-theme";
 import { useTheme } from "@/hooks/useTheme";
@@ -65,7 +65,7 @@ export function MermaidBlock({ code, isStreaming, defaultPreview = false }: Merm
     };
   }, [code, currentKey, isDark, previewVisible]);
 
-  const previewButton = (
+  const previewButton = useMemo(() => (
     <button
       type="button"
       onClick={() => setShowPreview((v) => !v)}
@@ -75,10 +75,10 @@ export function MermaidBlock({ code, isStreaming, defaultPreview = false }: Merm
     >
       {previewVisible ? t("i18n.source") : t("i18n.preview")}
     </button>
-  );
+  ), [isStreaming, previewVisible, t]);
 
   if (!previewVisible) {
-    return <CodeBlock code={code} lang="mermaid" headerAction={previewButton} />;
+    return <CodeBlock code={code} lang="mermaid" headerAction={previewButton} isStreaming={isStreaming} />;
   }
 
   const body = renderState?.key === currentKey && renderState.status === "error" ? (
@@ -133,6 +133,7 @@ interface CodeBlockProps {
   code: string;
   lang: string;
   headerAction?: ReactNode;
+  isStreaming?: boolean;
 }
 
 /** Collapsed height for chat code fences (all languages). */
@@ -142,8 +143,14 @@ export const CODE_MAX_HEIGHT = 300;
  * Syntax-highlighted code block with copy button and a capped-height
  * expand/collapse toggle ("expand full" over a gradient fade). Used for all
  * chat code fences — plain blocks, mermaid source view and html preview blocks.
+ *
+ * Memoized: parent markdown re-renders (e.g. streaming updates elsewhere in
+ * the message list) must not re-run Prism tokenization on unchanged code.
+ * While the owning message is still streaming, the block renders as plain
+ * monospace text — highlighting a growing block re-tokenizes all of it on
+ * every chunk, which is the single most expensive part of streamed rendering.
  */
-export function CodeBlock({ code, lang, headerAction }: CodeBlockProps) {
+export const CodeBlock = memo(function CodeBlock({ code, lang, headerAction, isStreaming }: CodeBlockProps) {
   const { isDark } = useTheme();
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
@@ -200,6 +207,20 @@ export function CodeBlock({ code, lang, headerAction }: CodeBlockProps) {
             </div>
           </div>
           <div ref={bodyRef} style={expanded ? undefined : { maxHeight: CODE_MAX_HEIGHT, overflow: "hidden" }}>
+          {isStreaming ? (
+            <pre
+              style={{
+                margin: 0,
+                padding: "11px 13px",
+                fontSize: "0.78em", /* 跟随根字号缩放（16px 基准 ≈ 12.5px） */
+                lineHeight: 1.62,
+                overflowX: "auto",
+                backgroundColor: "var(--ctp-mantle)",
+              }}
+            >
+              <code style={{ fontFamily: "var(--font-mono)" }}>{code}</code>
+            </pre>
+          ) : (
           <SyntaxHighlighter
             language={lang || "text"}
             style={catppuccinPrismTheme(isDark)}
@@ -219,10 +240,11 @@ export function CodeBlock({ code, lang, headerAction }: CodeBlockProps) {
           >
             {code}
           </SyntaxHighlighter>
+          )}
           </div>
         </div>
       </div>
       {overflowing && !expanded && <div className="markdown-code-fade" aria-hidden="true" />}
     </div>
   );
-}
+});

@@ -34,7 +34,7 @@ export function MarkdownBody({ children, className, isStreaming, cwd, onOpenFile
         if (lang === "html") {
           return <HtmlPreviewBlock code={raw.replace(/\n$/, "")} isStreaming={isStreaming} previewKey={previewKey} onOpenPreview={onOpenHtmlPreview} />;
         }
-        return <CodeBlock code={raw.replace(/\n$/, "")} lang={lang} />;
+        return <CodeBlock code={raw.replace(/\n$/, "")} lang={lang} isStreaming={isStreaming} />;
       }
       return (
         <code

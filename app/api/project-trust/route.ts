@@ -33,9 +33,16 @@ async function validateCwd(value: unknown): Promise<
 }
 
 export async function GET(req: Request) {
-  const result = await validateCwd(new URL(req.url).searchParams.get("cwd"));
-  if ("response" in result) return result.response;
-  return NextResponse.json(getProjectTrustStatus(result.cwd, getAgentDir()));
+  try {
+    const result = await validateCwd(new URL(req.url).searchParams.get("cwd"));
+    if ("response" in result) return result.response;
+    return NextResponse.json(getProjectTrustStatus(result.cwd, getAgentDir()));
+  } catch (error) {
+    // A corrupt trust store (or a lock timeout) must not crash the page with a
+    // 500 HTML blob — surface it as a plain error response instead.
+    console.error("project-trust GET failed:", error);
+    return NextResponse.json({ error: "Failed to read project trust state" }, { status: 500 });
+  }
 }
 
 export async function POST(req: Request) {
