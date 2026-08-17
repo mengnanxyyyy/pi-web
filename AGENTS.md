@@ -219,65 +219,49 @@ Location: `~/.pi/agent/sessions/<encoded-cwd>/<timestamp>_<uuid>.jsonl`
 
 ---
 
-## Fork 合并 / 上游同步流程(Upstream Sync Playbook)
+## 上游同步与合并流程规章(Sync & Merge SOP)
 
-> 源自 sync/upstream-0.8.8 实战(v0.8.7→v0.8.8,71 提交,20 冲突文件)。同步上游时照此流程操作。
+> 方法论沉淀,适用于任何 fork 与上游的版本合并。核心思想:先分类、再决策、后执行,验证与审核兜底。
 
-### 铁律(本机约束,不可违反)
-- **禁止动 systemd 服务**(`pi-web-xyy.service`、端口 7000 的实例)——合并/测试都不许碰
-- **禁止动 main 分支与其他分支**——只在当前 sync worktree 分支内操作
-- **禁止启动 dev/生产测试服务器**——验证用编译 + 测试即可(tsc / lint / node --test)
-- 依赖包禁止外链,统一用本目录的 bun/npm
+### 一、安全边界(执行任何合并前确认)
+- 只在指定分支/工作树内操作;不触碰其他分支、生产服务与共享配置
+- 合并、测试不得影响运行中的服务;验证一律用编译与测试,不起服务器
 
-### 第 0 步:摸清格局(先分类再动手)
-```bash
-git fetch upstream
-MB=$(git merge-base HEAD upstream/main)   # 分叉点
-# 三方分类:仅上游改 / 仅自己改 / 双方都改
-comm -12 <(git diff --name-only $MB upstream/main | sort) <(git diff --name-only $MB HEAD | sort)
-# 同时看上游新提交清单,识别与你个人功能重叠的提交
-```
+### 二、合并前:摸清格局
+1. 拉取上游最新,找到与上游的分叉点(merge-base)
+2. 按文件三方分类:仅上游改动 / 仅本地改动 / 双方都改(冲突区)
+3. 列出上游新提交清单,识别与本地功能重叠的提交——重叠区才是决策重点
+4. 输出范围评估(文件数/改动量/冲突清单),再决定同步策略
 
-### 分类框架 C1–C5(每次合并的核心决策模型)
-- **C1 兼容档**:双方改不同区域(不同行/不同函数)→ 让 git 自动合,不干预
-- **C2 以他为主重放小的**:他大改你小改(≤10 行)→ 以 upstream 新版为底,把自己的小改动重放上去。**先验证他的实现是否已涵盖你的改动**(如 0ead3cd 的 React #185 hack 被上游 d251bb3 根治,直接弃)
-- **C3 以我为主搬他的**:你大改他小改 → 以自己的重构为底,把 upstream 的新功能/hook 搬进来
-- **C4 功能重叠二选一**(最难,需用户决策):同一个功能两边都做了 → 对比后给出「取他的 / 取我的 / 两个都要」三选项 + 理由。判定要点:功能是硬需求取新的(协议/SDK 相关),性能优化可叠加,纯 UI 偏好可留自己的
-- **C5 依赖并集**:package.json 手动取并集(自己的命名/打包/版本 + 他的新依赖/脚本);lockfile 删掉重新 `bun install` 生成,绝不手工合并
+### 三、分类决策模型(每次合并的核心)
+按冲突性质分五档,逐档处理:
+- **C1 兼容档**:双方改不同区域 → 交给 git 自动合并,不干预
+- **C2 以上游为主重放小的**:他大改我小改 → 以他的新版为底,重放自己的小改动;先验证他的实现是否已涵盖自己的改动,涵盖则弃自己的
+- **C3 以本地为主搬他的**:我大改他小改 → 以自己的重构为底,把他的新功能/hook 搬进来
+- **C4 功能重叠二选一**(需用户决策):同一功能两边都做 → 给出「取他的 / 取我的 / 两者兼容」选项与理由。判定要点:硬需求(协议/SDK/数据)取新的;性能优化可叠加;纯 UI 偏好可留自己的
+- **C5 依赖并集**:清单文件手动取并集(保留自己的命名/版本 + 他的新依赖/脚本);锁文件删掉重新安装生成,绝不手工合并
 
-### 合并操作流程
-1. `git merge upstream/main`(先看自动合了哪些、冲突哪些)
-2. 冲突文件**逐块读上下文再解**——大文件双向重排时冲突标记不可信,禁止用脚本批量取某一侧(会误伤需要两边合并的块;误操作用 `git checkout -m -- <file>` 恢复冲突标记重来)
-3. 每解一个文件 `git add`,`tsc --noEmit` 频繁跑,结构错误(JSX 括号/未定义变量)第一时间暴露
-4. 提交信息写清每个冲突区的决策(为什么取他的/为什么保留自己的),供日后回顾
+### 四、执行
+1. 发起合并,先看自动合并结果,再处理冲突
+2. 冲突文件逐块读上下文解决——双向大改时冲突标记不可信;禁止脚本批量取某一侧(会误伤需两边合并的块);误操作可用 `git checkout -m` 恢复冲突标记重来
+3. 每解一个文件即暂存,频繁跑类型检查,结构错误第一时间暴露
+4. 提交信息写清每个冲突区的决策与理由,供日后回顾
 
-### 验证清单(合并完成必须全过)
-```bash
-node_modules/.bin/tsc --noEmit          # 0 错误
-npm run lint                             # 0 错误
-env -u PI_WEB_PASSWORD node --experimental-strip-types --test \
-  "app/**/*.test.mjs" "components/**/*.test.mjs" "hooks/**/*.test.mjs" \
-  "lib/**/*.test.mjs" "public/**/*.test.mjs"   # 全绿(本机 PI_WEB_PASSWORD 环境变量会污染 web-auth 测试)
-# CSS 必须单独校验 —— tsc 不解析 CSS,括号丢失只有编译期/Turbopack 才报:
-node -e "require('postcss').parse(require('fs').readFileSync('app/globals.css','utf8'))"
-```
+### 五、验证(缺一不可)
+- 类型检查零错误
+- 静态检查零错误
+- 全量测试通过(注意环境变量可能污染测试,必要时隔离)
+- 非代码资产单独校验:样式文件必须过语法解析(类型检查不覆盖 CSS);锁文件与清单一致
+- 提交前确认无冲突标记残留、工作区干净
 
-### 合并后审核(subagent 流程)
-合并提交后派 4 个**只读** subagent 并行审核(范围:AppShell 主链 / ChatWindow+useAgentSession / SessionSidebar / 右面板+Mermaid+API),每个 agent 明确:
-- 检查清单(该区域合并引入的 props 接线、结构断裂、死代码、i18n key、CSS 类)
-- 交叉对比基准:`git show <merge>^:<file>`(合并前个人版)与 `git show upstream/main:<file>`
-- 输出格式:🔴高(运行时错误)/🟡中(边界体验)/🟢低(冗余),附行号+代码证据
-实测价值:发现 2 个真 bug(预览覆盖层宽度 var 作用域失效、未受面板开关门控);确认全部 C4 决策正确
+### 六、独立审核(合并后)
+合并提交后派多个只读审核(可并行),按区域分工,每个审核明确:
+- 检查清单:该区域的接线、结构断裂、死代码、资源引用、文案键
+- 交叉对比基准:合并前本地版 + 上游版,逐段核对
+- 输出分级:高(运行时错误)/ 中(边界体验)/ 低(冗余),附行号与代码证据
+审核发现的问题修复后,重跑第五节验证。
 
-### 本仓库已知坑(合并/开发时)
-- **npmmirror 镜像包损坏**:typebox/pi-tui/pi-ai 等可能缺文件(缺 build/index.mjs、缺 .d.ts、缺 package.json)→ 症状是 `ERR_PACKAGE_PATH_NOT_EXPORTED`/模块找不到,伪装成代码问题。修复:`BUN_CONFIG_REGISTRY=https://registry.npmjs.org bun install --force`
-- **dev server 会污染 tsconfig.json**(自动注入 `.next/dev/dev/types/**`):起过 dev 后提交前检查 `git status`
-- **pre-commit hook 引用了 test/ui 分支的脚本**(scripts/check-live-clean.mjs 不存在)→ 提交用 `git commit --no-verify`(hook 在主仓库 .git/hooks,勿改主仓库)
-- **幽灵会话 trust 报错**:被删 worktree 的会话 cwd 不存在 → /api/project-trust 400 `Directory does not exist`。已做前端回退(失败时改用 projectRoot 重查),遇到类似「会话显示正常但 API 400」先想到这个
-- **`npm install <名字>` 会把名字当包安装**:装开发依赖必须 `npm install --include=dev`(本机 npm 配置 omit=dev)或 `bun install`
-- **预览覆盖层(AppShell HtmlPreviewPanel)**:是 #file-panel 的 fixed 兄弟节点,宽度必须用 `rightPanelResizer.width` 直给(CSS 变量作用域不达),且受 `rightPanelOpen` 门控;移动端 inset:0 全屏
-
-### 决策原则沉淀
-- **全量同步优于选择性同步**:merge-base 越新下次冲突越少;SDK 落后是复利式代价。本次决策:extension 状态栏/FileViewer 取他的;Mermaid/上传预检两边都要;命名打包体系保留自己的
-- **测试是合并正确性的验收标准**:upstream 新测试(300+ 行)逼出 4 处合并瑕疵——合并完先跑测试,挂一个查一个,不要信“看起来对”
-- **合并后 diff 对比留档**:提交信息里写清 C1–C5 每档的处理,日后同步时先读上次的合并提交
+### 七、决策原则
+- **全量同步优于选择性同步**:分叉点越新,下次冲突越少;落后是复利式代价
+- **测试是合并正确性的验收标准**:上游新增测试会逼出合并瑕疵——合并完先跑测试,挂一个查一个
+- **留档**:每次合并提交写明分类与决策,下次同步先读上次的合并提交
